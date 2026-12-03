@@ -266,7 +266,7 @@ function validateForms5(d){
  for(const k of Object.keys(specs)){const a=f[k];if(!keys(a,specs[k])||!['BASIC','EXTERNAL','NONE'].includes(a.mode)||typeof a.reviewed!=='boolean'||typeof a.scope!=='boolean'||typeof a.note!=='string'||a.note.length>6000)throw Error('Invalid '+k+' form settings.');}
  for(const k of ['deduction','base','overpayment'])if(!money(f.cpp[k]))throw Error('Invalid Schedule8 result.');
  if(!money(f.rental.gross)||!money(f.rental.net,true)||!Array.isArray(f.rental.properties)||f.rental.properties.length>25)throw Error('Invalid T776 inputs.');
- const ids=new Set();for(const p of f.rental.properties){if(!keys(p,['id','label','included',...F5_RENT])||typeof p.id!=='string'||!p.id||p.id.length>200||ids.has(p.id)||typeof p.label!=='string'||p.label.length>300||typeof p.included!=='boolean'||F5_RENT.some(k=>!money(p[k])))throw Error('Invalid rental property.');ids.add(p.id);}
+ const ids=new Set();for(const p of f.rental.properties){if((!keys(Object.fromEntries(Object.entries(p).filter(([k])=>!['foreignCountry','foreignTaxPaid'].includes(k))),['id','label','included',...F5_RENT])||(p.foreignCountry!==undefined&&(typeof p.foreignCountry!=='string'||p.foreignCountry.length>120))||(p.foreignTaxPaid!==undefined&&!money(p.foreignTaxPaid)))||typeof p.id!=='string'||!p.id||p.id.length>200||ids.has(p.id)||typeof p.label!=='string'||p.label.length>300||typeof p.included!=='boolean'||F5_RENT.some(k=>!money(p[k])))throw Error('Invalid rental property.');ids.add(p.id);}
  if(!money(f.employment.amount)||!keys(f.employment.expenses,F5_EMP)||F5_EMP.some(k=>!money(f.employment.expenses[k])))throw Error('Invalid T777 inputs.');
 }
 function form5Basis(d,key,snap=null){
@@ -368,20 +368,362 @@ function planForm5(d,key,snap=null){
 }
 
 
-function freshForeign25(){return {version:2,mode:'CALC',scope:false,reviewed:false,note:'',netIncome:null,tax42900:null,dividend40425:null,ab63:null,ab68:null,other23200:null,externalFederal:null,externalAlberta:null,external23200:null,countries:[],provincial:{amount:null,basis:''}};}
+function freshForeign25(){return {version:2,mode:'CALC',scope:false,reviewed:false,note:'',netIncome:null,tax42900:null,dividend40425:null,ab63:null,ab68:null,other23200:null,externalFederal:null,externalAlberta:null,external23200:null,countries:[],provincial:{amount:null,basis:''},proposed2012:0,provisionalAbDividendCredit:0};}
 function validateForeign25(d){
  if(d.foreignTax===undefined)return;const f=d.foreignTax;
  const keys=(o,ks)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===ks.length&&Object.keys(o).every(k=>ks.includes(k));
  const money=v=>v===null||typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1e9&&Math.abs(v*100-Math.round(v*100))<.001;
  const text=(v,max)=>typeof v==='string'&&v.length<=max;
- const fields=['version','mode','scope','reviewed','note','netIncome','tax42900','dividend40425','ab63','ab68','other23200','externalFederal','externalAlberta','external23200','countries','provincial'];
- if(!keys(f,fields)||f.version!==2||!['CALC','EXTERNAL','NONE'].includes(f.mode)||typeof f.scope!=='boolean'||typeof f.reviewed!=='boolean'||!text(f.note,6000))throw Error('Invalid foreignTax v2 settings.');
+
+const fields=[
+'version','mode','scope','reviewed','note','netIncome','tax42900',
+'dividend40425','ab63','ab68','other23200','externalFederal',
+'externalAlberta','external23200','countries','provincial',
+'returnInputs','proposed2012','provisionalAbDividendCredit',
+'provisional2012'
+];
+
+const provisionalAbDividendCredit =
+  f.provisionalAbDividendCredit === null ||
+  f.provisionalAbDividendCredit === undefined
+    ? 0
+    : f.provisionalAbDividendCredit;
+
+if(!money(provisionalAbDividendCredit)) {
+  throw Error('Invalid provisional Alberta dividend credit.');
+}
+
+if(provisionalAbDividendCredit < 0) {
+  throw Error('Provisional Alberta dividend credit cannot be negative.');
+}
+
+if(f.provisional2012 !== undefined) {
+  if(
+    typeof f.provisional2012 !== 'object' ||
+    f.provisional2012 === null ||
+    !Number.isFinite(f.provisional2012.d12)
+  ) {
+    throw Error('Invalid provisional 20(12) estimate.');
+  }
+}
+
+const requiredFields=[
+  'version','mode','scope','reviewed','note','netIncome','tax42900',
+  'dividend40425','ab63','ab68','other23200','externalFederal',
+  'externalAlberta','external23200','countries','provincial'
+];
+
+const optionalFields=[
+  'returnInputs','proposed2012','provisionalAbDividendCredit','provisional2012',  'prefilledReturnInputs'
+];
+
+if(f.prefilledReturnInputs!==undefined){
+  if(
+    typeof f.prefilledReturnInputs!=='object'||
+    f.prefilledReturnInputs===null||
+    Array.isArray(f.prefilledReturnInputs)
+  ){
+    throw Error('Invalid prefilled return inputs.');
+  }
+}
+
+const hasAllRequiredFields=requiredFields.every(
+  (k)=>Object.prototype.hasOwnProperty.call(f,k)
+);
+
+const hasOnlyAllowedFields=Object.keys(f).every(
+  (k)=>requiredFields.includes(k)||optionalFields.includes(k)
+);
+
+
+
+if(
+  !hasAllRequiredFields ||
+  !hasOnlyAllowedFields ||
+  f.version!==2 ||
+  !['CALC','EXTERNAL','NONE'].includes(f.mode) ||
+  typeof f.scope!=='boolean' ||
+  typeof f.reviewed!=='boolean' ||
+  !text(f.note,6000)
+) {
+  throw Error('Invalid foreignTax v2 settings.');
+}
+
  for(const k of ['netIncome','tax42900','dividend40425','ab63','ab68','other23200','externalFederal','externalAlberta','external23200'])if(!money(f[k]))throw Error('Invalid foreign-tax amount: '+k);
  if(!Array.isArray(f.countries)||f.countries.length>40)throw Error('Too many foreign country records.');
  const ids=new Set(),names=new Set();for(const c of f.countries){if(!keys(c,['id','country','netBefore','taxBefore','d11','d12','reference'])||!text(c.id,150)||!c.id||ids.has(c.id)||!text(c.country,120)||!text(c.reference,3000)||['netBefore','taxBefore','d11','d12'].some(k=>!money(c[k])))throw Error('Invalid foreign country record.');ids.add(c.id);const name=c.country.trim().toUpperCase();if(name&&names.has(name))throw Error('Use one consolidated row per country, preserving account details in references.');if(name)names.add(name);}
- if(!keys(f.provincial,['amount','basis'])||!money(f.provincial.amount)||!text(f.provincial.basis,200))throw Error('Invalid accepted provincial worksheet result.');
+ //if(!keys(f.provincial,['amount','basis'])||!money(f.provincial.amount)||!text(f.provincial.basis,200))throw Error('Invalid accepted provincial worksheet result.');
+if(!keys(f.provincial,['amount','basis'])||!money(f.provincial.amount)||!text(f.provincial.basis,200))throw Error('Invalid accepted provincial worksheet result.');
+ if(f.returnInputs!==undefined){
+  if(typeof f.returnInputs!=='object'||f.returnInputs===null||Array.isArray(f.returnInputs))throw Error('Invalid foreign-tax return inputs.');
+  const allowed=['plus68360','less24400','less25395','less25400','less25600','tax42900','ab63','ab68','other23200','note','reviewed','basis','appliedBasis'];
+  if(Object.keys(f.returnInputs).some(k=>!allowed.includes(k)))throw Error('Invalid foreign-tax return-input field.');
+  for(const k of ['plus68360','less24400','less25395','less25400','less25600','tax42900','ab63','ab68','other23200'])if(f.returnInputs[k]!==null&&!money(f.returnInputs[k]))throw Error('Invalid foreign-tax return-input amount: '+k);
+  if(typeof f.returnInputs.note!=='string'||f.returnInputs.note.length>6000)throw Error('Invalid foreign-tax return-input note.');
+  if(typeof f.returnInputs.reviewed!=='boolean')throw Error('Invalid foreign-tax return-input reviewed flag.');
+  if(typeof f.returnInputs.basis!=='string'||f.returnInputs.basis.length>200)throw Error('Invalid foreign-tax return-input basis.');
+  if(typeof f.returnInputs.appliedBasis!=='string'||f.returnInputs.appliedBasis.length>200)throw Error('Invalid foreign-tax return-input applied basis.');
+ }
 }
-function foreign25Basis(d){const f=JSON.parse(JSON.stringify(d.foreignTax||freshForeign25()));delete f.provincial;return 'FT25:'+hash({year:d.year,province:d.province,provinceConfirmed:d.provinceConfirmed,taxpayer:d.taxpayer,form:f,deductionLine:d.lines?.['23200']?.amount??null,lines:Object.fromEntries(Object.entries(d.lines||{}).filter(([k])=>!['40500','23200'].includes(k))),slips:d.slips,contributions:d.contributions,forms5:d.forms5});}
+//
+// if(!money(f.proposed2012))throw Error('Invalid proposed 20(12) amount.');
+// if(f.proposed2012<0)throw Error('20(12) cannot be negative.');
+//}
+function foreign25Basis(d){const f=JSON.parse(JSON.stringify(d.foreignTax||freshForeign25()));delete f.provincial;delete f.baseline2012;delete f.comparison2012;delete f.recalculated;return 'FT25:'+hash({year:d.year,province:d.province,provinceConfirmed:d.provinceConfirmed,taxpayer:d.taxpayer,form:f,deductionLine:d.lines?.['23200']?.amount??null,lines:Object.fromEntries(Object.entries(d.lines||{}).filter(([k])=>!['40500','23200'].includes(k))),slips:d.slips,contributions:d.contributions,forms5:d.forms5});}
+
+function extractAcceptedHsbcForeign(d, snap){
+  if(!snap || !Array.isArray(snap.dividendRows)){
+    throw Error('Load investment data before extracting HSBC withholding.');
+  }
+
+  if(snap.dividendError){
+    throw Error('Dividend worksheet error: '+snap.dividendError);
+  }
+
+  const components=(d.contributions||[]).filter(c=>
+    c.kind==='HSBC' &&
+    c.included &&
+    componentTarget(c)==='12100'
+  );
+
+  if(!components.length){
+    throw Error('No included HSBC foreign-income components are available.');
+  }
+
+  const groups=investmentCandidates(snap,d);
+  const usedRows=new Set();
+  const accounts=[];
+  let incomeCents=0;
+  let taxCents=0;
+  let unresolved=0;
+
+  for(const component of components){
+    const group=groups.find(g=>
+      g.id===component.id &&
+      g.account===component.account
+    );
+
+    if(!group || group.snapshot!==component.snapshot){
+      throw Error(
+        'HSBC '+component.account+
+        ': source data or account settings changed. '+
+        'Re-select and accept the income component in HSBC Income first.'
+      );
+    }
+
+    if(!Array.isArray(component.rowKeys) || !component.rowKeys.length){
+      throw Error(
+        'HSBC '+component.account+
+        ': this older component has no saved payment selection. '+
+        'Re-select and accept the payments in HSBC Income first.'
+      );
+    }
+
+    const wanted=new Set(component.rowKeys);
+    const selected=group.rows
+      .map((row,index)=>({row,key:rowKey(row,index)}))
+      .filter(item=>wanted.has(item.key));
+
+    if(selected.length!==wanted.size){
+      throw Error(
+        'HSBC '+component.account+
+        ': one or more accepted payments cannot be matched. '+
+        'Re-select and accept the payments first.'
+      );
+    }
+
+    let accountGross=0;
+    let accountTax=0;
+    let accountUnresolved=0;
+    let configuredZeros=0;
+    let reviewFlags=0;
+
+    for(const item of selected){
+      const r=item.row;
+      const identity=JSON.stringify([group.id,item.key]);
+
+      if(usedRows.has(identity)){
+        throw Error('The same HSBC payment is included in more than one component.');
+      }
+      usedRows.add(identity);
+
+      if(!hsbcRowAllowed(r)){
+        throw Error(
+          'HSBC '+component.account+
+          ': an accepted payment is no longer eligible for the income selection.'
+        );
+      }
+
+      accountGross+=r.grossCad;
+
+      const paired=Number(r.pairedTaxCount)>0;
+      const configuredZero=
+        !paired &&
+        r.withholdingBasis==='Configured zero (Stock_list)' &&
+        r.withholdingCad===0;
+
+      const validRecordedTax=
+        paired &&
+        Number.isFinite(r.withholdingCad) &&
+        r.withholdingCad>=0;
+
+      if(validRecordedTax){
+        accountTax+=r.withholdingCad;
+      }else if(configuredZero){
+        configuredZeros++;
+      }else{
+        accountUnresolved++;
+      }
+
+      if(
+        /ambiguous|missing|unavailable|differs/i.test(
+          String(r.withholdingReview||'')
+        ) ||
+        /Ambiguous withholding match/i.test(String(r.status||''))
+      ){
+        reviewFlags++;
+      }
+    }
+
+    const grossCents=Math.round(accountGross*100);
+    const recordedTaxCents=Math.round(accountTax*100);
+
+    if(
+      !Number.isFinite(component.amount) ||
+      grossCents!==Math.round(component.amount*100)
+    ){
+      throw Error(
+        'HSBC '+component.account+
+        ': selected income does not reconcile to the accepted component. '+
+        'Re-select and accept the payments first.'
+      );
+    }
+
+    const standalone=snap.dividendRows.filter(r=>
+      r.source==='HSBC' &&
+      r.account===component.account &&
+      String(r.date).slice(0,4)===String(d.year) &&
+      r.classification==='Unmatched withholding'
+    ).length;
+
+    accounts.push({
+      account:component.account,
+      payments:selected.length,
+      income:grossCents/100,
+      recordedTax:recordedTaxCents/100,
+      unresolved:accountUnresolved,
+      configuredZeros,
+      reviewFlags,
+      standalone
+    });
+
+    incomeCents+=grossCents;
+    taxCents+=recordedTaxCents;
+    unresolved+=accountUnresolved;
+  }
+
+  const reference=accounts.map(a=>
+    'HSBC '+a.account+
+    ': '+a.payments+' selected payments'+
+    ', gross CAD '+a.income.toFixed(2)+
+    ', recorded withholding CAD '+a.recordedTax.toFixed(2)+
+    ', unresolved withholding '+a.unresolved+
+    ', configured-zero payments '+a.configuredZeros+
+    ', review flags '+a.reviewFlags+
+    ', standalone tax records excluded '+a.standalone
+  ).join('; ')+
+    '; Imported payment-date CAD snapshot. '+
+    'Recorded withholding is review support, not automatic eligible tax. '+
+    'Allocate by actual country and reconcile against slips before applying.';
+
+  if(reference.length>3000){
+    throw Error(
+      'HSBC extraction references exceed the worksheet limit. '+
+      'Prepare smaller, country-specific reviewed entries instead.'
+    );
+  }
+
+  return {
+    income:incomeCents/100,
+    recordedTax:taxCents/100,
+    tax:unresolved ? null : taxCents/100,
+    unresolved,
+    accounts,
+    reference
+  };
+}
+
+function investmentForeignExtract(d){
+  const slipSources=[];
+  let slipIncomeCents=0,slipTaxCents=0;
+
+  for(const s of activeSlips(d).filter(s=>['T5','T3'].includes(s.type))){
+    const income=s.type==='T5'?s.boxes[15]:s.boxes[25];
+    const tax=s.type==='T5'?s.boxes[16]:s.boxes[34];
+    const incomeCents=Math.round((income||0)*100);
+    const taxCents=Math.round((tax||0)*100);
+
+    if(incomeCents||taxCents){
+      slipSources.push(
+        s.type+' '+s.issuer+(s.account?' '+s.account:'')+
+        ': income '+(incomeCents/100).toFixed(2)+
+        ', tax '+(taxCents/100).toFixed(2)
+      );
+    }
+
+    slipIncomeCents+=incomeCents;
+    slipTaxCents+=taxCents;
+  }
+
+  const hsbcComponents=d.contributions.filter(c=>
+    c.kind==='HSBC'&&c.included&&c.target==='12100'&&Number.isFinite(c.amount)
+  );
+
+  const hsbcIncomeCents=Math.round(
+    hsbcComponents.reduce((sum,c)=>sum+c.amount,0)*100
+  );
+
+  const hsbcSources=hsbcComponents.map(c=>
+    'HSBC '+c.account+': accepted foreign-income component '+c.amount.toFixed(2)
+  );
+
+return{
+  income:slipIncomeCents/100,
+  tax:slipTaxCents/100,
+  hsbcIncome:hsbcIncomeCents/100,
+  reference:slipSources.join('; ').slice(0,3000),
+  hsbcReference:[
+    ...hsbcSources,
+    'HSBC withholding has not been extracted. Review and enter it separately.'
+  ].join('; ').slice(0,3000)
+};
+}
+
+function upsertForeignCountry(f,country,netBefore,taxBefore,reference){
+  const name=country.trim().toUpperCase();
+  let row=f.countries.find(c=>c.country.trim().toUpperCase()===name);
+
+  if(row){
+    row.netBefore=netBefore;
+    row.taxBefore=taxBefore;
+    row.reference=reference;
+    return row;
+  }
+
+  row={
+    id:'foreignExtract'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+    country:country.trim(),
+    netBefore,
+    taxBefore,
+    d11:0,
+    d12:0,
+    reference
+  };
+
+  f.countries.push(row);
+  return row;
+}
+
 function foreign25Summary(d){
  const f=d.foreignTax||freshForeign25(),r={blockers:[],countries:[],federal:0,alberta:0,deductions:0,total23200:0};
  const block=t=>r.blockers.push(t),get=(v,label)=>{if(v===null||typeof v!=='number'||!Number.isFinite(v)||v<0||v>1e9){block('Enter '+label+'; explicit0 if none.');return 0;}return Math.round(v*100);};
@@ -396,7 +738,8 @@ function foreign25Summary(d){
  let totalFed=0,totalProv=0,ded=0;
  for(const c of f.countries){
   if(!c.country.trim()||!c.reference.trim())block('Each country needs a name and source/eligibility/deduction reference.');
-  const net=get(c.netBefore,c.country+' net income before20(11)/(12)'),tax=get(c.taxBefore,c.country+' reviewed eligible tax before20(11)/(12)'),d11=get(c.d11,c.country+' reviewed20(11) deductible tax'),d12=get(c.d12,c.country+' selected reviewed20(12) deduction');
+  const isHongKong=/HONG KONG/i.test(c.country||'');
+  const net=get(c.netBefore,c.country+' net income before20(11)/(12)'),tax=get(c.taxBefore,c.country+' reviewed eligible tax before20(11)/(12)'),d11=get(c.d11,c.country+' reviewed20(11) deductible tax'),d12=get((c.d12??0)+(isHongKong?(f.proposed2012??0):0),c.country+' selected reviewed20(12) deduction');
   if(d11+d12>tax)block(c.country+': deductions exceed the reviewed eligible foreign-tax budget.');
   const line1=Math.max(0,tax-d11-d12),foreign=Math.min(Math.max(0,net-d11-d12),den),line2=den>0?ratio(foreign,basic,den):0;
   const line3=Math.min(line1,line2,federalCap),p3=Math.max(0,line1-line3),p4=den>0?ratio(foreign,abTax,den):0,p5=Math.min(p3,p4,abTax);
@@ -408,6 +751,235 @@ function foreign25Summary(d){
  for(const v of [r.federal,r.alberta,r.total23200])if(v>1e9)block('Result exceeds supported range.');return r;
 }
 function planForeign25(d,provincialOnly=false){const r=foreign25Summary(d);if(r.blockers.length)throw Error(r.blockers.join('; '));const next=JSON.parse(JSON.stringify(d));next.foreignTax=next.foreignTax||freshForeign25();if(provincialOnly)next.foreignTax.provincial={amount:r.alberta,basis:foreign25Basis(d)};else{for(const [c,amount] of Object.entries({'40500':r.federal,'23200':r.total23200}))next.lines[c]={...emptyLine(),...(next.lines[c]||{}),amount,status:'ENTERED',source:'Reviewed T2209 / foreign-tax deduction worksheet (complete line)',basisHash:'',componentHash:''};const basis=foreign25Basis(next);next.lines['40500'].basisHash=basis;next.lines['23200'].basisHash=basis;}validateDraft(next);return next;}
+
+const PROVISIONAL_TAX_2025 = {
+  federal: {
+    brackets: [[57375,0.15],[114750,0.205],[177882,0.26],[253414,0.29],[Infinity,0.33]],
+    bpa: 16129,
+    creditRate: 0.145,
+    employmentAmount: 1471
+  },
+  alberta: {
+    brackets: [[60000,0.08],[151234,0.10],[181481,0.12],[241974,0.13],[362961,0.14],[Infinity,0.15]],
+    bpa: 22323,
+    creditRate: 0.08
+  }
+};
+
+function provisionalTaxFromBrackets(income, brackets) {
+  let remaining = Math.max(0, Math.round(income * 100) / 100);
+  let tax = 0;
+  let previousCap = 0;
+
+  for (const [cap, rate] of brackets) {
+    const amount = Math.min(remaining, cap - previousCap);
+    if (amount <= 0) break;
+    tax += amount * rate;
+    remaining -= amount;
+    previousCap = cap;
+  }
+
+  return tax;
+}
+
+function provisional2025Return(d, d12) {
+  const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+  const line = (code) => {
+    const value = d.lines?.[code]?.amount;
+    return Number.isFinite(value) ? value : 0;
+  };
+
+  const foreignTax = d.foreignTax || freshForeign25();
+  const hongKong = (foreignTax.countries || []).find(
+    (c) => /HONG KONG/i.test(c.country || '')
+  ) || { netBefore: 0, taxBefore: 0, d11: 0 };
+
+  const foreignNet = hongKong.netBefore ?? 0;
+  const foreignTaxPaid = hongKong.taxBefore ?? 0;
+  const d11 = hongKong.d11 ?? 0;
+  const abDividendCredit = foreignTax.provisionalAbDividendCredit ?? 0;
+
+  const netIncome =
+    line('15000')
+    - line('22100')
+    - line('22215')
+    - line('22900')
+    - d12
+    - line('24900')
+    - line('25000')
+    - line('25300');
+
+  const adjustedIncome = netIncome;
+  const taxableIncome = adjustedIncome;
+
+  const federal = PROVISIONAL_TAX_2025.federal;
+  const alberta = PROVISIONAL_TAX_2025.alberta;
+
+  const employmentAmount = Math.min(
+    federal.employmentAmount,
+    line('10100')
+  );
+
+  const federalCredits =
+    (federal.bpa + line('30800') + employmentAmount) * federal.creditRate
+    + line('40425');
+
+  const federalTax = provisionalTaxFromBrackets(
+    taxableIncome,
+    federal.brackets
+  );
+
+  const tax42900 = Math.max(0, federalTax - federalCredits);
+
+  const albertaCredits =
+    (alberta.bpa + line('30800')) * alberta.creditRate
+    + abDividendCredit;
+
+  const albertaTax = provisionalTaxFromBrackets(
+    taxableIncome,
+    alberta.brackets
+  );
+
+  const ab68 = Math.max(0, albertaTax - albertaCredits);
+  const ab63 = abDividendCredit;
+
+  const line1 = Math.max(0, foreignTaxPaid - d11 - d12);
+  const foreignIncome = Math.min(
+    Math.max(0, foreignNet - d11 - d12),
+    adjustedIncome
+  );
+
+  const line2 =
+    adjustedIncome > 0
+      ? (foreignIncome / adjustedIncome) * (tax42900 + line('40425'))
+      : 0;
+
+  const federalCredit = Math.min(
+    line1,
+    line2,
+    tax42900 + line('40425')
+  );
+
+  const t2036Line4 =
+    adjustedIncome > 0
+      ? (foreignIncome / adjustedIncome) * (ab63 + ab68)
+      : 0;
+
+  const albertaCredit = Math.min(
+    Math.max(0, line1 - federalCredit),
+    t2036Line4,
+    ab63 + ab68
+  );
+
+  const unusedForeignTax = Math.max(
+    0,
+    line1 - federalCredit - albertaCredit
+  );
+
+  const combinedTax =
+    (tax42900 - federalCredit) + (ab68 - albertaCredit);
+
+  return {
+  d12: round2(d12),
+  netIncome: round2(netIncome),
+  adjustedIncome: round2(adjustedIncome),
+  taxableIncome: round2(taxableIncome),
+  tax42900: round2(tax42900),
+  ab63: round2(ab63),
+  ab68: round2(ab68),
+  federalCredit: round2(federalCredit),
+  albertaCredit: round2(albertaCredit),
+  unusedForeignTax: round2(unusedForeignTax),
+  combinedTax: round2(combinedTax)
+};
+}
+
+function provisional2025Optimize2012(d) {
+  const foreignTax = d.foreignTax || freshForeign25();
+  const hongKong = (foreignTax.countries || []).find(
+    (c) => /HONG KONG/i.test(c.country || '')
+  );
+
+  const maxD12 = Math.max(0, hongKong?.taxBefore ?? 0);
+  const maxCents = Math.round(maxD12 * 100);
+
+  let best = provisional2025Return(d, 0);
+  let bestCents = 0;
+
+  const coarseStepCents = Math.max(1, Math.round(maxCents / 100));
+
+  for (let cents = 0; cents <= maxCents; cents += coarseStepCents) {
+    const result = provisional2025Return(d, cents / 100);
+    if (result.combinedTax < best.combinedTax - 0.005) {
+      best = result;
+      bestCents = cents;
+    }
+  }
+
+  const lowCents = Math.max(0, bestCents - coarseStepCents);
+  const highCents = Math.min(maxCents, bestCents + coarseStepCents);
+  const fineStepCents = Math.max(1, Math.round(coarseStepCents / 100));
+
+  for (let cents = lowCents; cents <= highCents; cents += fineStepCents) {
+    const result = provisional2025Return(d, cents / 100);
+    if (result.combinedTax < best.combinedTax - 0.005) {
+      best = result;
+    }
+  }
+
+  const exact = provisional2025Return(d, maxCents / 100);
+  if (exact.combinedTax < best.combinedTax - 0.005) {
+    best = exact;
+  }
+
+  return best;
+}
+
+
+function prefillForeignReturnInputs(d) {
+  const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+  const foreignTax = d.foreignTax || freshForeign25();
+
+  const proposed2012 =
+    foreignTax.proposed2012 === null ||
+    foreignTax.proposed2012 === undefined
+      ? 0
+      : foreignTax.proposed2012;
+
+  const result = provisional2025Return(d, proposed2012);
+
+  const next = JSON.parse(JSON.stringify(d));
+  next.foreignTax = next.foreignTax || freshForeign25();
+
+  next.foreignTax.netIncome = round2(result.adjustedIncome);
+next.foreignTax.tax42900 = round2(result.tax42900);
+  next.foreignTax.dividend40425 = result.tax42900
+    ? next.foreignTax.dividend40425 ?? 0
+    : next.foreignTax.dividend40425 ?? 0;
+next.foreignTax.ab63 = round2(result.ab63);
+next.foreignTax.ab68 = round2(result.ab68);
+
+next.foreignTax.prefilledReturnInputs = {
+  proposed2012: round2(result.d12),
+  adjustedIncome: round2(result.adjustedIncome),
+  tax42900: round2(result.tax42900),
+  dividend40425: round2(next.foreignTax.dividend40425 ?? 0),
+  ab63: round2(result.ab63),
+  ab68: round2(result.ab68),
+  federalCredit: round2(result.federalCredit),
+  albertaCredit: round2(result.albertaCredit),
+  unusedForeignTax: round2(result.unusedForeignTax),
+  combinedTax: round2(result.combinedTax)
+};
+
+  next.foreignTax.scope = false;
+  next.foreignTax.reviewed = false;
+
+  return {
+    draft: next,
+    result
+  };
+}
 
 const API={LINES,blank,parseMoney,hash,validateDraft,resolveSettings,investmentCandidates,componentHash,staleComponents,statusOf,refundSuggestions,refundBasis,SLIP_BOXES,migrateInvestment,validateInvestment,activeSlips,investmentSummary,investmentBasis,rowKey,hsbcRowAllowed,employmentSummary,employmentBasis,validateDispositions,activeDispositions,dispositionStructuralIssues,dispositionIssues,dispositionGain,dispositionSummary,capitalImportKey,matchingCapitalSales,validateBenefits,benefitsSummary,benefitsBasis,withholdingBasis,freshSchedule3,scheduleState,validateSchedule3,scheduleCandidates,scheduleRowIssues,scheduleRowGain,scheduleSummary,scheduleBasis,planT5008FilingSelection,t3OtherIncomeBasis,t3OtherIncomeSummary,planT3OtherIncome,freshForms5,forms5State,validateForms5,form5Basis,form5Summary,planForm5,freshForeign25,validateForeign25,foreign25Basis,foreign25Summary,planForeign25};
 if(typeof module!=='undefined'&&module.exports){module.exports=API;return;}
@@ -1108,7 +1680,7 @@ function forms5UI(){
   body=`<label>Calculation method<select data-f5-key="${key}" data-f5-field="mode">${[['BASIC','Limited supporting calculation'],['EXTERNAL','Reviewed result from official form/software'],['NONE','Explicitly not applicable / zero']].map(([v,t])=>`<option value="${v}" ${f.mode===v?'selected':''}>${t}</option>`).join('')}</select></label>`;
   if(f.mode==='BASIC'){
    if(key==='cpp')body+=`<p>2025 Schedule8 Part3, including Part3a and3b, using ALL included reviewed T4s. Part2 is restricted to12-month eligibility: B71300, C9900, D81200, E3500. Check scope only if you had no Quebec earned income or QPP, no self-employment/Part5 income or election for additional CPP, no CPP retirement commencement requiring basic-exemption proration, and no age/disability/election/death proration. Other cases require EXTERNAL reviewed results.</p><p>Box26 is used for each slip, falling back to box14 only when box26 is blank; explicit box26=0 stays0. Line8 uses box16 totals; line21 uses box16A totals (enter explicit0 if none). Positive line24 follows3a:30800=line25,22215=line28,44800=line29. Otherwise3b:30800=line36,22215=line48,44800=0. Amounts are rounded in integer cents; no dollar-to-cent conversion is applied twice.</p>`;
-   if(key==='rental')body+=`<p>2025 basic scope: ordinary eligible rental, 100% owned, no personal use, no CCA/recapture/terminal loss, partnership, non-compliant short-term rental, capital-expense classification issue or special adjustment. Enter reviewed allowable CURRENT expenses only; not mortgage principal or capital improvements. Co-ownership/allocations, CCA and special cases require EXTERNAL mode. No automatic CCA calculation is implemented.</p><button type="button" data-f5-action="add-property">Add property</button>${f.properties.map((p,i)=>`<fieldset><legend>Property ${i+1}</legend><label><input type="checkbox" data-f5-prop="${i}" data-f5-field="included" ${p.included?'checked':''}> Include</label><label>Description<input data-f5-prop="${i}" data-f5-field="label" maxlength="300" value="${esc(p.label)}"></label>${F5_RENT.map(k=>`<label>${esc(k)} CAD<input inputmode="decimal" data-f5-prop="${i}" data-f5-field="${k}" value="${esc(p[k]??'')}"></label>`).join('')}<button type="button" data-f5-action="remove-property" data-index="${i}">Remove supporting property</button></fieldset>`).join('')}`;
+   if(key==='rental')body+=`<p>2025 basic scope: ordinary eligible rental, 100% owned, no personal use, no CCA/recapture/terminal loss, partnership, non-compliant short-term rental, capital-expense classification issue or special adjustment. Enter reviewed allowable CURRENT expenses only; not mortgage principal or capital improvements. Co-ownership/allocations, CCA and special cases require EXTERNAL mode. No automatic CCA calculation is implemented.</p><button type="button" data-f5-action="add-property">Add property</button>${f.properties.map((p,i)=>`<fieldset><legend>Property ${i+1}</legend><label><input type="checkbox" data-f5-prop="${i}" data-f5-field="included" ${p.included?'checked':''}> Include</label><label>Description<input data-f5-prop="${i}" data-f5-field="label" maxlength="300" value="${esc(p.label)}"></label><label>Foreign country (blank for Canadian property)<input data-f5-prop="${i}" data-f5-field="foreignCountry" maxlength="120" value="${esc(p.foreignCountry??'')}"></label><label>Your portion of foreign tax paid (if any) CAD<input inputmode="decimal" data-f5-prop="${i}" data-f5-field="foreignTaxPaid" value="${esc(p.foreignTaxPaid??'')}" placeholder="Explicit 0 if foreign property has no tax"></label><small>Foreign income tax only, not municipal property tax. Enter your CAD share. Not deducted as a rental expense. Current BASIC mode is restricted to 100% ownership; use EXTERNAL for co-ownership or other unsupported cases.</small>${F5_RENT.map(k=>`<label>${esc(k)} CAD<input inputmode="decimal" data-f5-prop="${i}" data-f5-field="${k}" value="${esc(p[k]??'')}"></label>`).join('')}<button type="button" data-f5-action="remove-property" data-index="${i}">Remove supporting property</button></fieldset>`).join('')}`;
    if(key==='employment')body+=`<p>2025 support only: enter ALREADY DETERMINED ALLOWABLE amounts from your T777 workings, after reimbursements, personal-use allocation and limits. This panel sums those amounts; it does NOT decide eligibility, calculate motor-vehicle/CCA limits, commission-employee limits, work-space apportionment, income caps or carryforwards. Workspace must already be the allowable amount AFTER its income limit. Complete those calculations externally first, or use EXTERNAL for the final T777 result. Review T2200/employer certification where required. This is not a salary-based automatic deduction.</p>${F5_EMP.map(k=>num('expense:'+k,'Reviewed allowable '+k+' CAD',f.expenses[k])).join('')}`;
   }
   if(f.mode==='EXTERNAL'){
@@ -1128,7 +1700,7 @@ function income15000Details(){
 function installForms5Events(){
  const ensure=()=>draft.forms5||(draft.forms5=freshForms5());
  host.addEventListener('change',e=>{const t=e.target;if(t.dataset.f5Key===undefined&&t.dataset.f5Prop===undefined)return;e.stopImmediatePropagation();if(busy)return;try{const f=ensure(),field=t.dataset.f5Field;
-  if(t.dataset.f5Prop!==undefined){const p=f.rental.properties[Number(t.dataset.f5Prop)];if(!p||!['label','included',...F5_RENT].includes(field))throw Error('Invalid property field.');p[field]=t.type==='checkbox'?t.checked:field==='label'?t.value:parseMoney(t.value);f.rental.reviewed=false;f.rental.scope=false;}
+  if(t.dataset.f5Prop!==undefined){const p=f.rental.properties[Number(t.dataset.f5Prop)];if(!p||!['label','included','foreignCountry','foreignTaxPaid',...F5_RENT].includes(field))throw Error('Invalid property field.');p[field]=t.type==='checkbox'?t.checked:['label','foreignCountry'].includes(field)?t.value:parseMoney(t.value);f.rental.reviewed=false;f.rental.scope=false;}
   else{const key=t.dataset.f5Key,a=f[key];if(!a)throw Error('Invalid form.');if(field.startsWith('expense:')){const name=field.slice(8);if(key!=='employment'||!F5_EMP.includes(name))throw Error('Invalid expense.');a.expenses[name]=parseMoney(t.value);}else{if(!Object.hasOwn(a,field)||['properties','expenses'].includes(field))throw Error('Invalid form field.');a[field]=t.type==='checkbox'?t.checked:['note','mode'].includes(field)?t.value:parseMoney(t.value);}if(key==='income'){if(field!=='coverage')a.coverage=false;}else if(!['reviewed','scope'].includes(field)){a.reviewed=false;a.scope=false;}}
   touch();render();
  }catch(err){message=err.message;render();}},true);
@@ -1144,13 +1716,116 @@ function installForms5Events(){
 }
 
 
+
+function planT776ForeignTransfer(d){
+ const rental=forms5State(d).rental;
+ if(rental.mode!=='BASIC')throw Error('This transfer supports BASIC T776 property calculations only. For EXTERNAL results, enter reviewed country totals directly in T2209.');
+ const result=form5Summary(d,'rental',snapshot);
+ if(result.blockers.length)throw Error(result.blockers.join(' '));
+ if(!Number.isFinite(d.lines['12600']?.amount)||Math.abs(d.lines['12600'].amount-result.results['12600'])>.005){
+  throw Error('Apply the reviewed T776 results to line 12600 before transferring foreign rental income.');
+ }
+ const groups=new Map();
+ for(const p of rental.properties.filter(p=>p.included)){
+  const country=String(p.foreignCountry||'').trim().toUpperCase();
+  if(!country){
+   if((p.foreignTaxPaid||0)!==0)throw Error(p.label+': enter the foreign country for this tax.');
+   continue;
+  }
+  if(['CA','CANADA','CANADIAN'].includes(country))throw Error('Only foreign rental properties belong in this transfer. Leave foreign country blank for Canadian properties.');
+  if(p.foreignTaxPaid===null||p.foreignTaxPaid===undefined)throw Error(p.label+': enter your portion of foreign tax paid, including explicit 0 if none.');
+  const cents=k=>Math.round(p[k]*100);
+  const income=cents('rent')+cents('otherIncome')-F5_RENT.filter(k=>!['rent','otherIncome'].includes(k)).reduce((sum,k)=>sum+cents(k),0);
+  if(!groups.has(country))groups.set(country,{country,income:0,tax:0,properties:[]});
+  const group=groups.get(country);group.income+=income;group.tax+=Math.round(p.foreignTaxPaid*100);group.properties.push(p.label);
+ }
+ if(!groups.size)throw Error('No included foreign rental property has a country.');
+ const next=JSON.parse(JSON.stringify(d));
+ next.foreignTax=next.foreignTax||freshForeign25();
+ const f=next.foreignTax;
+ if(f.mode!=='CALC')throw Error('Select the T2209 CALC method before transferring. Other methods require reviewed external results.');
+ const marker='T776-RENTAL-V1 ';
+ for(const group of groups.values()){
+  if(group.income<0)throw Error(group.country+': net rental loss requires external foreign-tax-credit review.');
+  const matching=f.countries.filter(c=>c.country.trim().toUpperCase()===group.country);
+  if(matching.length>1)throw Error(group.country+': consolidate duplicate country rows before transferring.');
+  let row=matching[0];
+  if(row){
+   let previous;
+   try{if(row.reference.startsWith(marker))previous=JSON.parse(row.reference.slice(marker.length));}catch(error){}
+   if(!previous||hash({netBefore:row.netBefore,taxBefore:row.taxBefore})!==previous.amountHash){
+    throw Error(group.country+': an existing country row contains other or manually changed amounts. No transfer was made. Consolidate the rental and other income/tax manually; this transfer will not overwrite or add duplicate totals.');
+   }
+  }else{
+   if(f.countries.length>=40)throw Error('Maximum 40 country rows.');
+   row={id:'t776foreign'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),country:group.country,netBefore:null,taxBefore:null,d11:0,d12:null,reference:''};
+   f.countries.push(row);
+  }
+  row.netBefore=group.income/100;row.taxBefore=group.tax/100;
+  row.d11=0;row.d12=null;
+  row.reference=marker+JSON.stringify({
+   year:d.year,properties:group.properties,
+   amountHash:hash({netBefore:row.netBefore,taxBefore:row.taxBefore}),
+   note:'Your CAD share. Net rental income before foreign income tax and 20(12). Foreign income tax is not an ordinary T776 expense. Review eligible tax, treaty/refund limits and other country income. 20(11)=0 for real-property rent; 20(12) remains unanswered.'
+  });
+  if(row.reference.length>3000)throw Error('Rental references exceed 3000 characters; shorten property descriptions.');
+ }
+ f.scope=false;f.reviewed=false;
+ validateDraft(next);
+ return {draft:next,groups:[...groups.values()]};
+}
+
 function foreign25UI(){
  const f=draft.foreignTax||freshForeign25(),r=foreign25Summary(draft),money=(field,label)=>`<label>${esc(label)} CAD<input inputmode="decimal" data-ft25-field="${field}" value="${esc(f[field]??'')}"></label>`;
  const fields={netIncome:'T2209 adjusted net income — note3, AFTER the selected deductions (not automatically23600)',tax42900:'T1 line42900 basic federal tax AFTER the selected deductions',dividend40425:'Federal dividend tax credit40425',ab63:'AB428 line63 AFTER the selected deductions',ab68:'AB428 line68 AFTER the selected deductions',other23200:'Other23200 deductions EXCLUDING the foreign tax listed below'};
  return `<section id="foreign-tax-v2"><h3>T2209 / T2036 — Alberta2025</h3><p>Amounts are CAD, reviewed and already converted. One row per country; retain source/account details in references. No FX-rate fetching or automatic eligibility/treaty determination. This worksheet is saved with this taxpayer/year draft, not shared browser local storage.</p>
  <label>Method<select data-ft25-field="mode">${[['CALC','Calculate non-business credits from reviewed inputs'],['EXTERNAL','Reviewed official-form/software results'],['NONE','Explicit no foreign credit/deduction']].map(([v,t])=>`<option value="${v}" ${f.mode===v?'selected':''}>${t}</option>`).join('')}</select></label>
  ${f.mode==='CALC'?`<p>Supported: full-year Canadian/Alberta resident, non-business foreign income only; no minimum tax, T2203 multi-jurisdiction allocation, surtax, Quebec/First Nations abatement, pension splitting, business credit/carryovers, or other special adjustments. Note3 adjusted net income must be calculated with ALL applicable deductions, not merely copied from23600. Note4 basic federal tax is42900+40425 only within this restricted scope. T2036 Alberta tax otherwise payable=AB428 line63+line68.</p><p>The20(11)/20(12) fields are REVIEWED eligible deduction choices, not an optimizer. Eligible tax must exclude refundable/treaty-excess/TFSA/exempt/other-person amounts and satisfy applicable property-tax-credit restrictions. Do not also deduct these taxes in T776. Countries with net losses or unsupported eligibility/limits use EXTERNAL.</p>${Object.entries(fields).map(([k,v])=>money(k,v)).join('')}
- <button type="button" data-ft25-action="add">Add country</button>${f.countries.map((c,i)=>`<fieldset><legend>Country ${i+1}</legend><label>Country<input data-ft25-row="${i}" data-ft25-field="country" value="${esc(c.country)}" maxlength="120"></label>${[['netBefore','Net foreign income after other allowable expenses, BEFORE20(11)/(12)'],['taxBefore','Reviewed eligible foreign income tax, BEFORE20(11)/(12)'],['d11','Reviewed tax deductible under20(11) (explicit0 if none)'],['d12','Selected allowable20(12) deduction (explicit0 if none)']].map(([k,l])=>`<label>${l} CAD<input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="${k}" value="${esc(c[k]??'')}"></label>`).join('')}<label>Source/account references and eligibility/deduction evidence<textarea data-ft25-row="${i}" data-ft25-field="reference" maxlength="3000">${esc(c.reference)}</textarea></label><button type="button" data-ft25-action="remove" data-index="${i}">Remove country</button></fieldset>`).join('')}
+
+<button
+  type="button"
+  data-ft25-action="provisional-2012-optimize"
+>
+  Calculate provisional 20(12) optimum
+</button>
+
+<p>
+  This is a provisional estimate only. It assumes no other net-income deductions,
+  no other federal or Alberta credits, and an Alberta dividend credit of zero
+  unless entered below.
+</p>
+
+<label>
+  Provisional Alberta dividend credit, AB428 line 63 CAD
+  <input
+    inputmode="decimal"
+    data-ft25-field="provisionalAbDividendCredit"
+    value="${esc(f.provisionalAbDividendCredit ?? '')}"
+  >
+</label>
+
+
+<label>Proposed 20(12) deduction CAD<input inputmode="decimal" min="0" data-ft25-field="proposed2012" value="${esc(f.proposed2012??'')}"></label>
+<p>Start with 20(12)=0 to preserve the full eligible foreign tax for the credit. A non-zero 20(12) changes taxable income and may change 42900, AB428 line63, AB428 line68, and both foreign-tax credits; enter recalculated return results before treating any election as optimal.</p>
+
+<button
+  type="button"
+  data-ft25-action="fill-return-inputs"
+>
+  Fill available return inputs from this T1 draft
+</button>
+<p>
+  Copies reviewed source values only.
+  Adjusted net income, federal tax and Alberta tax inputs
+  require the applicable return calculations.
+  Blank amounts are not treated as zero.
+</p>
+
+<button type="button" data-ft25-action="extract-rental">Use reviewed T776 foreign rent and tax</button>
+<button type="button" data-ft25-action="extract-slips">Use included T5/T3 foreign income and withholding</button>
+<button type="button" data-ft25-action="extract-hsbc">Use accepted HSBC income and withholding</button>
+
+<button type="button" data-ft25-action="add">Add country</button>${f.countries.map((c,i)=>`<fieldset><legend>Country ${i+1}</legend><label>Country<input data-ft25-row="${i}" data-ft25-field="country" value="${esc(c.country)}" maxlength="120"></label>${[['netBefore','Net foreign income after other allowable expenses, BEFORE20(11)/(12)'],['taxBefore','Reviewed eligible foreign income tax, BEFORE20(11)/(12)'],['d11','Reviewed tax deductible under20(11) (explicit0 if none)'],['d12','Selected allowable20(12) deduction (explicit0 if none)']].map(([k,l])=>`<label>${l} CAD<input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="${k}" value="${esc(c[k]??'')}"></label>`).join('')}<label>Source/account references and eligibility/deduction evidence<textarea data-ft25-row="${i}" data-ft25-field="reference" maxlength="3000">${esc(c.reference)}</textarea></label><button type="button" data-ft25-action="remove" data-index="${i}">Remove country</button></fieldset>`).join('')}
  <p>Changing deductions requires you to recompute the full return and re-enter adjusted net income,42900 and AB428 inputs before checking scope/review again. This app does NOT recompute tax brackets or optimize20(12). Do not apply results based on pre-deduction tax figures.</p>`:f.mode==='EXTERNAL'?money('externalFederal','Completed T2209 line13 / COMPLETE40500')+money('externalAlberta','Completed T2036 total line5')+money('external23200','COMPLETE23200 including non-foreign deductions'):money('other23200','Other non-foreign23200 deductions (retained with no foreign claim)')}
  <label>Return recalculation / form references<textarea maxlength="6000" data-ft25-field="note">${esc(f.note)}</textarea></label>
  <label><input type="checkbox" data-ft25-field="scope" ${f.scope?'checked':''}> I verified the displayed CALC restrictions, tax eligibility/limits, absence of double claims, and that all return inputs reflect the selected deductions; otherwise I used completed official EXTERNAL results.</label>
@@ -1159,12 +1834,374 @@ function foreign25UI(){
  <p>Proposed COMPLETE40500=${fmt(r.federal)}; COMPLETE23200=${fmt(r.total23200)}; Alberta foreign credit=${fmt(r.alberta)}.</p>
  <ul>${r.blockers.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
  <button type="button" data-ft25-action="apply" ${r.blockers.length?'disabled':''}>Review / replace40500 and23200</button><button type="button" data-ft25-action="provincial" ${r.blockers.length?'disabled':''}>Accept Alberta credit in supporting worksheet only</button>
- <p>Accepted Alberta support: ${fmt(f.provincial.amount)} ${f.provincial.basis&&f.provincial.basis!==foreign25Basis(draft)?'— NEEDS REVIEW':''}. This never writes40500 or replaces42800. Carry the accepted credit to the provincial foreign-credit line of AB428; calculate the complete provincial return separately.</p><p>Apply preserves line notes, sets ENTERED, and replaces WHOLE lines after approval. Save draft to Sheets explicitly to persist. Unrelated income, CPP, ACB and transaction records are not changed.</p></section>`;
+ <p>Accepted Alberta support: ${fmt(f.provincial.amount)} ${f.provincial.basis&&f.provincial.basis!==foreign25Basis(draft)?'— NEEDS REVIEW':''}. This never writes40500 or replaces42800. Carry the accepted credit to the provincial foreign-credit line of AB428; calculate the complete provincial return separately.</p><p>Apply preserves line notes, sets ENTERED, and replaces WHOLE lines after approval. Save draft to Sheets explicitly to persist. Unrelated income, CPP, ACB and transaction records are not changed.</p></section>
+ 
+ <button
+  type="button"
+  data-ft25-action="prefill-return-inputs-provisional"
+>
+  Prefill provisional return inputs
+</button>
+
+<p>
+  This fills adjusted net income, federal 42900, AB428 line 63 and
+  AB428 line 68 from the provisional 2025 estimate. It uses the
+  currently selected 20(12) amount, or 0 if none is selected.
+</p>
+ 
+ 
+ `;
+
+
+
 }
+
+
+
 function installForeign25Events(){
  const ensure=()=>draft.foreignTax||(draft.foreignTax=freshForeign25());
- host.addEventListener('change',e=>{const t=e.target;if(t.dataset.ft25Field===undefined)return;e.stopImmediatePropagation();if(busy)return;try{const f=ensure(),k=t.dataset.ft25Field;if(t.dataset.ft25Row!==undefined){const c=f.countries[Number(t.dataset.ft25Row)];if(!c||!['country','netBefore','taxBefore','d11','d12','reference'].includes(k))throw Error('Invalid country field.');const value=['country','reference'].includes(k)?t.value:parseMoney(t.value);c[k]=value;}else{if(!Object.hasOwn(f,k)||['countries','provincial','version'].includes(k))throw Error('Invalid foreign-tax field.');f[k]=t.type==='checkbox'?t.checked:['mode','note'].includes(k)?t.value:parseMoney(t.value);}if(!['scope','reviewed'].includes(k)){f.scope=false;f.reviewed=false;}touch();render();}catch(err){message=err.message;render();}},true);
- host.addEventListener('click',e=>{const b=e.target.closest('button[data-ft25-action]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();if(busy)return;try{if(slipEditorDirty||dispositionDirty)throw Error('Save or cancel the open editor first.');const a=b.dataset.ft25Action;if(a==='add'){const f=ensure();if(f.countries.length>=40)throw Error('Maximum40 countries.');f.countries.push({id:'country:'+Date.now()+':'+Math.random().toString(36).slice(2),country:'',netBefore:null,taxBefore:null,d11:null,d12:null,reference:''});f.reviewed=false;f.scope=false;touch();}else if(a==='remove'){if(!confirm('Remove this country worksheet? Previously applied T1 amounts stay unchanged until reapplied.'))return;const f=ensure();f.countries.splice(Number(b.dataset.index),1);f.scope=false;f.reviewed=false;touch();}else{const r=foreign25Summary(draft),prov=a==='provincial';if(!['apply','provincial'].includes(a))throw Error('Invalid action.');const next=planForeign25(draft,prov);if(!confirm(prov?'Accept Alberta worksheet credit '+fmt(r.alberta)+' CAD? This does NOT change40500,42800 or any provincial tax return. Save draft explicitly.':'REPLACE COMPLETE T1 lines?\n40500: '+fmt(draft.lines['40500']?.amount)+' -> '+fmt(r.federal)+'\n23200: '+fmt(draft.lines['23200']?.amount)+' -> '+fmt(r.total23200)+'\nCAD. Confirm other23200 deductions are included and all return inputs reflect selected foreign-tax deductions. Notes retained; ENTERED only; not automatically saved.'))return;draft=next;touch();message='Foreign-tax result accepted. Review and save draft explicitly.';}render();}catch(err){message=err.message;render();}},true);
+ host.addEventListener('change',e=>{const t=e.target;if(t.dataset.ft25Field===undefined)return;e.stopImmediatePropagation();if(busy)return;try{const f=ensure(),k=t.dataset.ft25Field;if(t.dataset.ft25Row!==undefined){const c=f.countries[Number(t.dataset.ft25Row)];if(!c||!['country','netBefore','taxBefore','d11','d12','reference'].includes(k))throw Error('Invalid country field.');const value=['country','reference'].includes(k)?t.value:parseMoney(t.value);c[k]=value;}else{
+  const allowedNewFields=['proposed2012','provisionalAbDividendCredit'];
+  if(
+    (!Object.hasOwn(f,k)&&!allowedNewFields.includes(k))||
+    ['countries','provincial','version'].includes(k)
+  )throw Error('Invalid foreign-tax field.');
+
+  f[k]=t.type==='checkbox'
+    ? t.checked
+    : ['mode','note'].includes(k)
+      ? t.value
+      : parseMoney(t.value);
+}if(!['scope','reviewed'].includes(k)){f.scope=false;f.reviewed=false;}touch();render();}catch(err){message=err.message;render();}},true);
+ host.addEventListener('click',e=>{const b=e.target.closest('button[data-ft25-action]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();if(busy)return;try{if(slipEditorDirty||dispositionDirty)throw Error('Save or cancel the open editor first.');const a=b.dataset.ft25Action;
+
+if (a === 'provisional-2012-optimize') {
+  const result = provisional2025Optimize2012(draft);
+
+  const approved = confirm(
+    'Provisional 20(12) estimate\n\n' +
+    'Recommended 20(12): CAD ' + result.d12.toFixed(2) + '\n\n' +
+    'Adjusted net income: CAD ' + result.adjustedIncome.toFixed(2) + '\n' +
+    'Federal 42900: CAD ' + result.tax42900.toFixed(2) + '\n' +
+    'Federal foreign tax credit: CAD ' + result.federalCredit.toFixed(2) + '\n' +
+    'AB428 line 68: CAD ' + result.ab68.toFixed(2) + '\n' +
+    'Alberta foreign tax credit: CAD ' + result.albertaCredit.toFixed(2) + '\n' +
+    'Unused foreign tax: CAD ' + result.unusedForeignTax.toFixed(2) + '\n' +
+    'Combined tax after foreign credits: CAD ' + result.combinedTax.toFixed(2) + '\n\n' +
+    'Apply this provisional 20(12) amount to the worksheet?'
+  );
+
+  if (!approved) return;
+
+  const next = JSON.parse(JSON.stringify(draft));
+  next.foreignTax = next.foreignTax || freshForeign25();
+  next.foreignTax.proposed2012 = result.d12;
+  next.foreignTax.provisional2012 = result;
+  next.foreignTax.scope = false;
+  next.foreignTax.reviewed = false;
+
+  validateDraft(next);
+  draft = next;
+  touch();
+
+  message =
+    'Provisional 20(12) estimate applied. ' +
+    'Review and save the draft explicitly.';
+
+  render();
+  return;
+}
+
+if (a === 'prefill-return-inputs-provisional') {
+  const prefill = prefillForeignReturnInputs(draft);
+  const result = prefill.result;
+
+  const approved = confirm(
+    'Prefill provisional T2209/T2036 return inputs?\n\n' +
+    '20(12) used: CAD ' + result.d12.toFixed(2) + '\n' +
+    'Adjusted net income: CAD ' + result.adjustedIncome.toFixed(2) + '\n' +
+    'Federal 42900: CAD ' + result.tax42900.toFixed(2) + '\n' +
+    'AB428 line 63: CAD ' + result.ab63.toFixed(2) + '\n' +
+    'AB428 line 68: CAD ' + result.ab68.toFixed(2) + '\n\n' +
+    'This is a provisional estimate and will clear the scope/review checkboxes.'
+  );
+
+  if (!approved) return;
+
+  draft = prefill.draft;
+  touch();
+
+  message =
+    'Provisional return inputs prefilled. ' +
+    'Review the values, confirm the scope and review checkboxes, ' +
+    'then save the draft explicitly.';
+
+  render();
+  return;
+}
+
+
+if(a==='fill-return-inputs'){
+  const line=draft.lines['40425'];
+
+  const sourceStatus=statusOf(
+    draft,
+    '40425',
+    candidates,
+    !!snapshot,
+    snapshot
+  );
+
+  if(
+    !line ||
+    !Number.isFinite(line.amount) ||
+    line.amount<0 ||
+    !['CONFIRMED','NA'].includes(sourceStatus)
+  ){
+    alert(
+      'No reviewed source amount is available yet.\n\n'+
+      'Review T1 line 40425 and mark it CONFIRMED, '+
+      'or explicitly mark it zero / not applicable.\n\n'+
+      'The other fields cannot safely be inferred from '+
+      'rental income or foreign withholding.'
+    );
+    return;
+  }
+
+  const current=draft.foreignTax||freshForeign25();
+
+  if(current.mode!=='CALC'){
+    alert(
+      'Select the T2209 calculation method before filling '+
+      'its return inputs.'
+    );
+    return;
+  }
+
+  const approved=confirm(
+    'Copy reviewed T1 line 40425 into the foreign-tax worksheet?\n\n'+
+    'Current worksheet value: '+
+      (current.dividend40425===null
+        ? 'unanswered'
+        : fmt(current.dividend40425)+' CAD')+
+    '\nReviewed T1 value: '+fmt(line.amount)+' CAD'+
+    '\nTaxpayer: '+draft.taxpayer.name+
+    '\nT1 year: '+draft.year+
+    '\n\nOnly the dividend-tax-credit input will change.'+
+    '\nOther entries will be preserved.'+
+    '\nNo server save will be performed.'
+  );
+
+  if(!approved)return;
+
+  const next=JSON.parse(JSON.stringify(draft));
+  next.foreignTax=next.foreignTax||freshForeign25();
+
+  next.foreignTax.dividend40425=line.amount;
+  next.foreignTax.scope=false;
+  next.foreignTax.reviewed=false;
+
+  validateDraft(next);
+
+  draft=next;
+  touch();
+
+  message=
+    'Copied reviewed T1 line 40425 into the foreign-tax worksheet. '+
+    'Other inputs were preserved. Complete the adjusted-income, '+
+    'federal-tax, Alberta-tax and non-foreign deduction inputs '+
+    'from your reviewed return calculations.';
+
+  render();
+
+  alert(message);
+
+  host.querySelector('#foreign-tax-v2')?.scrollIntoView({
+    behavior:'smooth',
+    block:'start'
+  });
+
+  return;
+}
+
+
+if(a==='extract-rental'){
+  try{
+    const plan=planT776ForeignTransfer(draft);
+
+    const preview=plan.groups.map(g=>
+      g.country+
+      ': net rental income CAD '+(g.income/100).toFixed(2)+
+      ', foreign income tax CAD '+(g.tax/100).toFixed(2)
+    ).join('\n');
+
+    const approved=confirm(
+      'Transfer reviewed T776 foreign rental amounts into T2209?\n\n'+
+      preview+
+      '\n\nExisting unchanged rental-only imports will be replaced, '+
+      'not added again.\n'+
+      '20(11) will be 0; 20(12) will be unanswered.\n'+
+      'Review tax eligibility and avoid double deductions.\n'+
+      'No T1 lines will be changed and no server save will be performed.'
+    );
+
+    if(!approved)return;
+
+    draft=plan.draft;
+    touch();
+
+    message=
+      'T776 foreign rental income and tax transferred to T2209. '+
+      'Review the country totals, eligible foreign tax and 20(12), '+
+      'then save the draft explicitly.';
+
+    render();
+
+    host.querySelector('#foreign-tax-v2')?.scrollIntoView({
+      behavior:'smooth',
+      block:'start'
+    });
+
+    alert(
+      'Transfer completed.\n\n'+preview+
+      '\n\nReview the T2209 country rows before applying any result.'
+    );
+
+  }catch(error){
+    console.error('T776 → T2209 transfer failed:',error);
+
+    message='T776 → T2209: '+(
+      error?.message||String(error)
+    );
+
+    render();
+
+    host.querySelector('[data-t1-message]')?.scrollIntoView({
+      behavior:'smooth',
+      block:'center'
+    });
+
+    alert(message);
+  }
+
+  return;
+}
+
+if(a==='extract-slips'){
+  const extracted=investmentForeignExtract(draft);
+  const f=ensure();
+
+  if(!extracted.income&&!extracted.tax){
+    throw Error('No included T5 box 15/16 or T3 box 25/34 amounts are available.');
+  }
+
+  upsertForeignCountry(
+    f,
+    'Foreign income from included T5/T3 slips',
+    extracted.income,
+    extracted.tax,
+    extracted.reference
+  );
+
+  f.scope=false;
+  f.reviewed=false;
+  touch();
+  message='Extracted included T5/T3 foreign income and withholding as a consolidated review row. Verify country allocation, eligibility, CAD conversion and reviewed 2011/2012 deductions before applying.';
+  render();
+  return;
+}
+
+if(a==='extract-hsbc'){
+  const liveSnapshot=
+    typeof window.getT1InvestmentSnapshot==='function'
+      ? window.getT1InvestmentSnapshot()
+      : null;
+
+  const extracted=extractAcceptedHsbcForeign(draft,liveSnapshot);
+  const f=draft.foreignTax||freshForeign25();
+  const label='HSBC accepted foreign-income components';
+
+  const existing=f.countries.filter(c=>
+    c.country.trim().toUpperCase()===label.toUpperCase()
+  );
+
+  if(existing.length>1){
+    throw Error(
+      'Duplicate HSBC extraction rows exist. '+
+      'Export a backup and reconcile them before extracting again.'
+    );
+  }
+
+  if(!existing.length && f.countries.length>=40){
+    throw Error('Maximum 40 country records.');
+  }
+
+  const preview=[
+    'Extract accepted HSBC income and withholding?',
+    '',
+    ...extracted.accounts.map(a=>
+      'HSBC '+a.account+'\n'+
+      '  Selected payments: '+a.payments+'\n'+
+      '  Gross income CAD: '+a.income.toFixed(2)+'\n'+
+      '  Recorded withholding CAD: '+a.recordedTax.toFixed(2)+'\n'+
+      '  Unresolved withholding payments: '+a.unresolved+'\n'+
+      '  Configured-zero payments: '+a.configuredZeros+'\n'+
+      '  Withholding review flags: '+a.reviewFlags+'\n'+
+      '  Standalone tax records excluded: '+a.standalone
+    ),
+    '',
+    'TOTAL gross income CAD: '+extracted.income.toFixed(2),
+    'TOTAL recorded withholding CAD: '+extracted.recordedTax.toFixed(2),
+    extracted.unresolved
+      ? 'Some withholding is unresolved. The worksheet tax field will be BLANK.'
+      : 'The worksheet tax field will receive the extracted withholding total.',
+    '',
+    existing.length
+      ? 'This REPLACES the existing HSBC extraction row, including any manual tax amount.'
+      : 'This creates a source-review row, not a verified country allocation.',
+    'The 20(11)/20(12) deduction fields will be reset to unanswered.',
+    'Review country allocation, eligibility, FX and overlap with T5/T3 slips.',
+    'No T1 lines or server draft will be saved by this action.'
+  ].join('\n');
+
+  if(!confirm(preview))return;
+
+  const next=JSON.parse(JSON.stringify(draft));
+  next.foreignTax=next.foreignTax||freshForeign25();
+
+  const row=upsertForeignCountry(
+    next.foreignTax,
+    label,
+    extracted.income,
+    extracted.tax,
+    extracted.reference
+  );
+
+  row.d11=null;
+  row.d12=null;
+
+  next.foreignTax.scope=false;
+  next.foreignTax.reviewed=false;
+
+  validateDraft(next);
+  draft=next;
+  touch();
+
+  message=extracted.unresolved
+    ? 'HSBC income extracted. Recorded withholding subtotal CAD '+
+      extracted.recordedTax.toFixed(2)+
+      '; '+extracted.unresolved+
+      ' selected payments have unresolved withholding. '+
+      'The tax field remains blank. Review the source records.'
+    : 'HSBC income and withholding extracted from accepted payments. '+
+      'Review country allocation, tax eligibility and deduction choices, '+
+      'then save the draft explicitly.';
+
+  render();
+  return;
+}
+
+if(a==='add'){const f=ensure();if(f.countries.length>=40)throw Error('Maximum40 countries.');f.countries.push({id:'country:'+Date.now()+':'+Math.random().toString(36).slice(2),country:'',netBefore:null,taxBefore:null,d11:null,d12:null,reference:''});f.reviewed=false;f.scope=false;touch();}else if(a==='remove'){if(!confirm('Remove this country worksheet? Previously applied T1 amounts stay unchanged until reapplied.'))return;const f=ensure();f.countries.splice(Number(b.dataset.index),1);f.scope=false;f.reviewed=false;touch();}else{const r=foreign25Summary(draft),prov=a==='provincial';if(!['apply','provincial'].includes(a))throw Error('Invalid action.');const next=planForeign25(draft,prov);if(!confirm(prov?'Accept Alberta worksheet credit '+fmt(r.alberta)+' CAD? This does NOT change40500,42800 or any provincial tax return. Save draft explicitly.':'REPLACE COMPLETE T1 lines?\n40500: '+fmt(draft.lines['40500']?.amount)+' -> '+fmt(r.federal)+'\n23200: '+fmt(draft.lines['23200']?.amount)+' -> '+fmt(r.total23200)+'\nCAD. Confirm other23200 deductions are included and all return inputs reflect selected foreign-tax deductions. Notes retained; ENTERED only; not automatically saved.'))return;draft=next;touch();message='Foreign-tax result accepted. Review and save draft explicitly.';}render();}catch(err){message=err.message;render();}},true);
 }
 
 function newInvestmentUI(){
@@ -1230,8 +2267,44 @@ function installInvestmentEvents(){
 
 function investments(){return newInvestmentUI()+`<details><summary>Capital gains — reference only</summary><p>Use Schedule 3; no raw gains are applied to 12700.</p><ul>${capitalReferences().map(x=>`<li>${esc(x.account)}: ${fmt(x.amount)} CAD raw gain/loss; ${x.missing} missing amounts.</li>`).join('')}</ul></details>`;}
 function capitalReferences(){const result=new Map();for(const r of snapshot?.capitalSales||[]){if(String(r.date||'').slice(0,4)!==String(draft.year)||String(r.source||r._source).toUpperCase()!=='HSBC')continue;const account=String(r.account||r.accountId||''),p=resolveSettings(snapshot.records||[],draft.year,'HSBC',account);if(p.registration!=='NON_REGISTERED'||String(p.owner||'').trim().toLowerCase()!==draft.taxpayer.name.trim().toLowerCase())continue;if(!result.has(account))result.set(account,{account,amount:0,count:0,missing:0});const x=result.get(account);x.count++;if(Number.isFinite(r.gainCad))x.amount+=r.gainCad;else x.missing++;}return [...result.values()];}
+
+/* CRA header bridge v1: UI only; draft identity remains protected. */
+window.craT1Header={
+  state(){
+    return {
+      year:draft.year,
+      name:draft.taxpayer.name,
+      busy,
+      dirty:dirty||slipEditorDirty||dispositionDirty
+    };
+  },
+  async changeYear(value){
+    const year=Number(value);
+    if(!Number.isInteger(year)||year<2021||year>2200){
+      throw Error('Invalid T1 tax year.');
+    }
+    if(busy)throw Error('Wait for the current T1 request to finish.');
+    if(year===draft.year)return true;
+    if(slipEditorDirty||dispositionDirty){
+      throw Error('Save or cancel the open slip or transaction editor before changing the T1 year.');
+    }
+    if(!discard())return false;
+    draft=blank(year,draft.taxpayer.id,draft.taxpayer.name);
+    revision=0;
+    dirty=false;
+    slipEditor=null;
+    dispositionEditor=null;
+    autoLoadAttempted=false;
+    refreshSuggestions();
+    message='Opened a blank '+year+' draft. Load the server draft before editing if one exists.';
+    render();
+    if(token&&backendUrl())await autoLoadServerDraft();
+    return true;
+  }
+};
+
 function render(){if(!host)return;migrateInvestment(draft);const w=warnings(),done=LINES.filter(([c])=>['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
- host.innerHTML=`<h2>T1 Preparation — ${esc(draft.taxpayer.name)} / ${draft.year}</h2><p>Draft worksheet only. No NETFILE or complete income-tax/credit engine. All amounts CAD. Suggestions require acceptance; acknowledgement is not tax verification. Current selection is independent of the investment tables above.</p><div class="t1-controls"><label>Taxpayer ID<input data-profile-id value="${esc(draft.taxpayer.id)}"></label><label>Name<input data-profile-name value="${esc(draft.taxpayer.name)}"></label><label>Tax year<select data-select-year>${Array.from({length:Math.max(new Date().getFullYear()+1,draft.year)-2020},(_,i)=>2021+i).reverse().map(y=>`<option ${draft.year===y?'selected':''}>${y}</option>`).join('')}</select></label><button type="button" data-action="switch">Open/new selected taxpayer/year</button><button type="button" data-action="refresh">Refresh investment suggestions</button></div>
+ host.innerHTML=`<h2>T1 Preparation</h2><p>Draft worksheet only. No NETFILE or complete income-tax/credit engine. All amounts CAD. Suggestions require acceptance; acknowledgement is not tax verification. Current selection is independent of the investment tables above.</p><div class="t1-controls"><label>Taxpayer ID<input data-profile-id value="${esc(draft.taxpayer.id)}"></label><label>Name<input data-profile-name value="${esc(draft.taxpayer.name)}"></label><label>Tax year<select data-select-year>${Array.from({length:Math.max(new Date().getFullYear()+1,draft.year)-2020},(_,i)=>2021+i).reverse().map(y=>`<option ${draft.year===y?'selected':''}>${y}</option>`).join('')}</select></label><button type="button" data-action="switch">Open/new selected taxpayer/year</button><button type="button" data-action="refresh">Refresh investment suggestions</button></div>
  
 <details>
  <summary>Draft saving existing readiness token</summary>
@@ -1257,7 +2330,175 @@ function render(){if(!host)return;migrateInvestment(draft);const w=warnings(),do
 function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
 async function request(action){const url=snapshot?.url||localStorage.getItem('ibkr_gas_url');if(!url)throw Error('Backend URL unavailable. Load investment data or configure your existing Apps Script URL.');if(!token)throw Error('Enter the existing readiness write token first.');const response=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,writeToken:token,taxpayerId:draft.taxpayer.id,year:draft.year,...(action==='saveT1PreparationDraft'?{draft,expectedRevision:revision}:{})})});const data=await response.json();if(!response.ok||!data.success)throw Error(data.error||'T1 backend request failed.');return data;}
 function discard(){return !dirty||confirm('This draft has unsaved changes. Export a JSON backup or save first. Discard these unsaved changes and continue?');}
-function setLine(c,field,value){const l=draft.lines[c]||emptyLine();if(field==='amount'){l.amount=parseMoney(value);l.status=l.amount===null?'UNANSWERED':'ENTERED';l.basisHash='';l.componentHash='';}else if(field==='status'){if(value==='NA'){if(!confirm('Set line '+c+' to zero / not applicable?'))return;l.amount=0;l.basisHash='';l.componentHash='';}if(value==='CONFIRMED'&&l.amount===null)throw Error('Enter an amount first; use explicit zero when appropriate.');if(value==='CONFIRMED'&&statusOf(draft,c,candidates,!!snapshot,snapshot)==='NEEDS_REVIEW')throw Error('Rebuild this amount from current source/dependencies, or manually re-enter it with a supported source before confirming.');if(value==='UNANSWERED')l.amount=null;l.status=value;}else{l[field]=value;if(l.status==='CONFIRMED')l.status='ENTERED';}draft.lines[c]=l;touch();}
+
+function review40425BeforeConfirmation(){
+  const line=draft.lines['40425'];
+
+  if(
+    !line ||
+    !Number.isFinite(line.amount) ||
+    line.amount<0
+  ){
+    throw Error(
+      'Enter or apply the supported dividend-tax-credit '+
+      'amount to line 40425 before confirming.'
+    );
+  }
+
+  /*
+   * This review supports the entered T3/T5 slips only.
+   * Do not silently omit manual Canadian dividend additions.
+   */
+  const manualCanadian=draft.contributions.filter(c=>
+    c.included &&
+    componentTarget(c)==='12000'
+  );
+
+  if(manualCanadian.length){
+    throw Error(
+      'Included additional Canadian-dividend components exist. '+
+      'This T3/T5-only review cannot verify their dividend tax credit. '+
+      'Complete the full Federal Worksheet before confirming '+
+      'a combined amount. No line was changed.'
+    );
+  }
+
+  const slips=activeSlips(draft).filter(s=>
+    ['T5','T3'].includes(s.type)
+  );
+
+  /*
+   * Reuse slip validation and duplicate detection without
+   * depending on unrelated HSBC components or foreign tax.
+   */
+  const slipOnlyDraft={
+    ...draft,
+    contributions:[]
+  };
+
+  const summary=investmentSummary(
+    slipOnlyDraft,
+    [],
+    false
+  );
+
+  if(summary.blockers.length){
+    throw Error(
+      'Resolve the following slip-review items first:\n\n'+
+      summary.blockers.join('\n')
+    );
+  }
+
+  let totalCents=0;
+  const breakdown=[];
+
+  for(const slip of slips){
+    const boxes=slip.type==='T5'
+      ? ['12','26']
+      : ['39','51'];
+
+    breakdown.push(
+      slip.type+' / '+slip.issuer+
+      (slip.account?' / '+slip.account:'')
+    );
+
+    for(const box of boxes){
+      const amount=slip.boxes[box]??0;
+
+      if(!Number.isFinite(amount)||amount<0){
+        throw Error(
+          slip.type+' '+slip.issuer+
+          ': invalid dividend tax credit in box '+box+'.'
+        );
+      }
+
+      const cents=Math.round(amount*100);
+      totalCents+=cents;
+
+      breakdown.push(
+        '  Box '+box+': CAD '+(cents/100).toFixed(2)
+      );
+    }
+  }
+
+  const enteredCents=Math.round(line.amount*100);
+
+  if(enteredCents!==totalCents){
+    throw Error(
+      'Line 40425 does not match the entered T3/T5 credit total.\n\n'+
+      'Current line: CAD '+(enteredCents/100).toFixed(2)+'\n'+
+      'Slip credit total: CAD '+(totalCents/100).toFixed(2)+'\n\n'+
+      'If the slips are your complete source, apply their '+
+      'dividend-credit support first.\n'+
+      'If the difference is supported by other sources, '+
+      'do not replace it with an incomplete subtotal. '+
+      'Use the complete Federal Worksheet instead.'
+    );
+  }
+
+  const prompt=[
+    'Federal dividend tax credit review — line 40425',
+    draft.taxpayer.name+' / '+draft.year,
+    '',
+    'T3/T5 slip-credit supporting calculation:',
+    '',
+    ...(breakdown.length
+      ? breakdown
+      : ['No included T3/T5 slips. A zero requires your explicit coverage confirmation.']),
+    '',
+    'Total credit: CAD '+(totalCents/100).toFixed(2),
+    'Current line 40425: CAD '+line.amount.toFixed(2),
+    '',
+    'This is a T3/T5 supporting review, not the complete Federal Worksheet.',
+    'Foreign dividends and foreign withholding are excluded.',
+    'T4PS, T5013 and dividends without slips are not calculated here.',
+    '',
+    'By selecting OK, I confirm:',
+    '• The entered slips and ownership/CAD allocations are correct.',
+    '• These credits are my COMPLETE supported line 40425 amount.',
+    '• No additional credit source or special adjustment is omitted.',
+    '',
+    'Confirm line 40425?',
+    'Line 40500 is not required and will not be changed.'
+  ].join('\n');
+
+  return confirm(prompt);
+}
+
+function setLine(c,field,value){
+  
+  if(
+  c==='40425' &&
+  field==='status' &&
+  value==='CONFIRMED'
+){
+  if(!review40425BeforeConfirmation()){
+    render();
+    return;
+  }
+
+  const line=draft.lines['40425'];
+
+  line.status='CONFIRMED';
+
+  /*
+   * Track the source slips/components, not T2209 output.
+   * Future source changes can still mark this line for review.
+   */
+  line.basisHash=investmentBasis(
+    draft,
+    candidates,
+    !!snapshot
+  );
+
+  line.componentHash='';
+
+  draft.lines['40425']=line;
+  touch();
+
+  return;
+}
+  const l=draft.lines[c]||emptyLine();if(field==='amount'){l.amount=parseMoney(value);l.status=l.amount===null?'UNANSWERED':'ENTERED';l.basisHash='';l.componentHash='';}else if(field==='status'){if(value==='NA'){if(!confirm('Set line '+c+' to zero / not applicable?'))return;l.amount=0;l.basisHash='';l.componentHash='';}if(value==='CONFIRMED'&&l.amount===null)throw Error('Enter an amount first; use explicit zero when appropriate.');if(value==='CONFIRMED'&&statusOf(draft,c,candidates,!!snapshot,snapshot)==='NEEDS_REVIEW')throw Error('Rebuild this amount from current source/dependencies, or manually re-enter it with a supported source before confirming.');if(value==='UNANSWERED')l.amount=null;l.status=value;}else{l[field]=value;if(l.status==='CONFIRMED')l.status='ENTERED';}draft.lines[c]=l;touch();}
 
 const T1_THEME_V3="/* Integrated T1 dark-blue/green theme. */\n#t1-preparation{color:#e5edf5}\n#t1-preparation button{background:#253449;color:#e5edf5;border:1px solid #64768f;border-radius:5px;padding:.45rem .7rem}\n#t1-preparation button:hover:not(:disabled){background:#334863;color:#fff;border-color:#a6bfdc}\n#t1-preparation button[aria-pressed=\"true\"],#t1-preparation button[aria-selected=\"true\"],#t1-preparation button[aria-current=\"step\"]{background:#165532!important;color:#fff!important;border:2px solid #75d4a2!important;box-shadow:inset 0 -3px #75d4a2;font-weight:700}\n#t1-preparation button:disabled{opacity:.5;cursor:not-allowed}\n#t1-preparation input:not([type=checkbox]),#t1-preparation select,#t1-preparation textarea{background:#101b2c;color:#e5edf5;border:1px solid #8290a8;color-scheme:dark}\n#t1-preparation option{background:#1e2b3f;color:#e5edf5}#t1-preparation option:checked{background:#165532;color:#fff}\n#t1-preparation input[type=checkbox]{accent-color:#75d4a2}\n#t1-preparation input::placeholder,#t1-preparation textarea::placeholder{color:#adbed1;opacity:1}\n#t1-preparation button:focus-visible,#t1-preparation input:focus-visible,#t1-preparation select:focus-visible,#t1-preparation textarea:focus-visible{outline:3px solid #91d3ff;outline-offset:2px}\n#t1-preparation thead th{background:#165532;color:#fff}\n#t1-preparation tbody tr:nth-child(odd){background:#1e2b3f;color:#e5edf5}#t1-preparation tbody tr:nth-child(even){background:#253449;color:#e5edf5}\n#t1-preparation tbody tr[aria-selected=\"true\"],#t1-preparation tbody tr:has(input[type=checkbox]:checked){background:#165532;color:#fff}\n#t1-preparation tbody tr:hover{box-shadow:inset 3px 0 #75d4a2}#t1-preparation small{color:#c5d1e3}\n#t1-preparation fieldset{border:1px solid #64768f;margin:1rem 0;padding:1rem}#t1-preparation legend{color:#e5edf5}\n#t1-preparation ::selection{background:#267548;color:#fff}\n@media print{#t1-preparation,#t1-preparation table,#t1-preparation th,#t1-preparation td,#t1-preparation small{background:white!important;color:black!important}#t1-preparation tbody tr:nth-child(odd),#t1-preparation tbody tr:nth-child(even){background:white!important;color:black!important}}\n";
 function installT1Theme(){if(document.getElementById('t1-theme-v3'))return;const style=document.createElement('style');style.id='t1-theme-v3';style.textContent=T1_THEME_V3;document.head.appendChild(style);}
@@ -1389,8 +2630,3 @@ window.addEventListener('t1-investment-data-ready',()=>{
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
-
-
-
-
-

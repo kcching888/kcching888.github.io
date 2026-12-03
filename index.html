@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.3">
+    <meta name="version" content="5.7.19">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -384,16 +384,32 @@
   );
 }
         
-    </style>
+    
+/* One sticky block keeps title, actions and tabs aligned when the header wraps. */
+#dashboard-fixed-chrome {position:sticky;top:0;z-index:100;background:#16213e;box-shadow:0 3px 9px #0004;}
+#dashboard-fixed-chrome .header {flex-wrap:wrap;gap:12px;}
+#dashboard-fixed-chrome .header > div {flex-wrap:wrap;}
+#dashboard-fixed-chrome .nav-tabs {overflow-x:auto;flex-wrap:nowrap;}
+#dashboard-fixed-chrome .nav-tab {flex-shrink:0;white-space:nowrap;}
+#hsbc-account,#hsbc-account-label {display:none !important;}
+#page-portfolio > div:first-child {flex-wrap:wrap;}
+
+</style>
 <style id="portfolio-dividend-basis-styles">
 .port-basis-toggle { border:0; background:transparent; color:inherit; padding:0 4px 0 0; font:inherit; cursor:pointer; }
 .port-basis-toggle:focus-visible { outline:1px solid currentColor; outline-offset:2px; }
 [data-port-basis-detail][hidden] { display:none !important; }
 .port-dividend { white-space:nowrap; }
 .port-enhanced-scroll { overflow-x:auto; max-width:100%; }
+.port-combined-wrap { overflow:visible; }
+.port-combined-table { width:100%; }
+.port-combined-table thead th { position:sticky; top:var(--port-sticky-top,0px); z-index:20; background:#0f3460; }
+.port-account-totals td { border-bottom:1px solid #0f3460; }
+.port-account-totals .port-account-title td { background:#0f3460; color:#e94560; font-weight:bold; border-top:2px solid #444; }
 </style>
 </head>
 <body>
+<div id="dashboard-fixed-chrome">
 <div class="header">
     <h1 data-version-target>Investment Dashboard</h1>
     <div style="display:flex;gap:10px;align-items:center">
@@ -417,25 +433,37 @@
     <div class="nav-tab" onclick="showTab('gainloss')" id="tab-gainloss">Gain/Loss</div>
     <div class="nav-tab" onclick="showTab('dividends')" id="tab-dividends">Dividends</div>
     <div class="nav-tab" onclick="showTab('transfers')" id="tab-transfers">Transfer</div>        
+    <div class="nav-tab" onclick="showTab('reconcile')">Reconcile</div>
     <div class="nav-tab" onclick="triggerDailyHistoryBuild()">Build History</div>
     <a class="nav-tab" href="#" id="tab-sheet" onclick="openSheetShortcut(event)">Port. Sheet</a>
     <a class="nav-tab" href="#" id="tab-sheet" onclick="openSheetShortcut1(event)">ETF Sheet</a>
     <a class="nav-tab" href="#" id="tab-sheet" onclick="openSheetShortcut2(event)">Credit Spread (FRED)</a>
+    <a class="nav-tab" href="#" id="tab-sheet" onclick="openSheetShortcut3(event)">Econ. Calendar</a>
     <a class="nav-tab" href="tax.html" target="_blank">CRA Tax</a>
 </div>
+
+</div><!-- dashboard-fixed-chrome -->
 
 <div class="content">
     
   <div id="page-portfolio">
   <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
     <label style="font-size:0.85em; color:#aaa;">Source:</label>
-    <select id="portfolio-source" onchange="setPortfolioSource(this.value)" style="background:#0f3460;color:#e0e0e0;border:1px solid #1a4a8a;border-radius:4px;padding:5px 8px;">
-        <option value="IBKR" selected>IBKR portfolio</option>
-        <option value="HSBC">HSBC portfolio</option>
-        <option value="HSBC_REVIEW">HSBC staged review &amp; approve</option>
-        <option value="ALL">ALL</option>
-    </select>
-    <label id="hsbc-account-label" for="hsbc-account" style="display:none;font-size:0.85em;color:#aaa;">HSBC account:</label>
+    <span id="portfolio-source-checkboxes" style="display:inline-flex;align-items:center;gap:10px;font-size:.85em;color:#e0e0e0;">
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-port-source="ALL"> All</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-port-source="IBKR_WS" checked> IBKR + WS</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-port-source="IBKR" checked> IBKR</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-port-source="WEALTHSIMPLE" checked> WS</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-port-source="HSBC"> HSBC</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-port-source="HSBC_REVIEW"> HSBC staged</label>
+    </span>
+    <span id="port-combined-controls" style="display:none;align-items:center;gap:8px;">
+<label for="port-combined-account">Account:</label>
+<select id="port-combined-account" onchange="setPortfolioAccount(this.value)" style="background:#0f3460;color:#e0e0e0;"><option value="ALL">All accounts</option></select>
+<label style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+<input id="port-merge-stocks" type="checkbox" onchange="portMergeStocks=this.checked;refreshPortfolioSelection()">Merge same stock</label>
+</span>
+<label id="hsbc-account-label" for="hsbc-account" style="display:none;font-size:0.85em;color:#aaa;">HSBC account:</label>
     <select id="hsbc-account" onchange="setHsbcAccount(this.value)" style="display:none;background:#0f3460;color:#e0e0e0;border:1px solid #1a4a8a;border-radius:4px;padding:5px 8px;">
         <option value="ALL">All HSBC accounts</option>
     </select>
@@ -660,7 +688,14 @@
     <hr>
 
     <div id="transfer-table-wrap"></div>
+
     </div>
+
+        <div id="reconcile" class="tab-content" style="display:none;">
+  <h3>Transfer Reconciliation</h3>
+  <p>Match IBKR withdrawals/deposits with Wealthsimple inflows/outflows. Confirmed groups are excluded from external cash flow.</p>
+  <div id="transferReconciliation"></div>
+</div>
 </div>
 
 <!-- Modals -->
@@ -862,6 +897,18 @@
             <div id="up-hkpdf-preview" style="margin-top:10px;font-size:0.85em;color:#4caf50;white-space:pre-wrap"></div>
         </div>
         
+
+<div id="ws-upload-panel" style="margin-top:16px;padding-top:12px;border-top:1px solid #334155;">
+<h4>Wealthsimple Activities CSV</h4>
+<p style="font-size:.8em;color:#aaa;margin:8px 0;">Preview then confirm. CAD activities only. TRANSFER_TF source: IBKR. Performance remains unavailable pending transfer reconciliation.</p>
+<input id="up-ws-file" type="file" accept=".csv,text/csv" onchange="wsReset()">
+<button id="ws-preview-btn" type="button" class="btn btn-primary" onclick="wsPreviewUpload()">Preview Wealthsimple import</button>
+<button id="ws-commit-btn" type="button" class="btn btn-success" onclick="wsCommitUpload()" disabled>Confirm import</button>
+<div id="ws-status" role="status" aria-live="polite" style="margin:10px 0;font-size:.82em;"></div>
+<div id="ws-tabs" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
+<div id="ws-content" style="margin-top:10px;max-height:380px;overflow:auto;"></div>
+</div>
+
         <div id="up-preview" style="margin-top:10px;font-size:0.85em;color:#4caf50"></div>
         
         <div class="modal-footer">
@@ -969,6 +1016,7 @@ window.portfolioCurrencyRowAttrs = function(currency) {
     var SHEET_URL = localStorage.getItem('ibkr_sheet_url') || '';
     var ETF_SHEET_URL = localStorage.getItem('ibkr_etf_sheet_url') || '';
     var FRED_CRE_SPRD_URL = 'https://fred.stlouisfed.org/series/BAMLH0A0HYM2';
+    var INV_COM_URL = 'https://ca.investing.com/economic-calendar';
     var allTrades = JSON.parse(localStorage.getItem('ibkr_trades') || '[]');
     var allTransfers = JSON.parse(localStorage.getItem('ibkr_transfers') || '[]');
     var allFxTrades = JSON.parse(localStorage.getItem('ibkr_fx_trades') || '[]');
@@ -980,7 +1028,7 @@ window.portfolioCurrencyRowAttrs = function(currency) {
     var allDivs = JSON.parse(localStorage.getItem('ibkr_divs') || '[]');
     var hsbcReview = { statements: [], loaded: false, error: '' };
     var hsbcPortfolio = { accounts: [], loaded: false, error: '' };
-    var portfolioSource = 'IBKR';
+    var portfolioSource = 'IBKR_WS';
     function isHsbcAccount_(account) {
        return /^\d{3}-\d{3}-\d{3}-\d{3}$/.test(String(account || '').trim());
     }
@@ -1272,6 +1320,13 @@ function renderLatestUploadIndicator() {
         if (tab === 'gainloss') renderGainLoss();
         if (tab === 'dividends') applyDivFilters();
         if (tab === 'transfers') renderTransfersTable();
+        if (tab === 'reconcile') {  loadManualReconciliation();}
+
+// Ensure the Reconcile panel toggles correctly
+const reconcilePanel = document.getElementById('reconcile');
+if (reconcilePanel) {
+  reconcilePanel.style.display = (tab === 'reconcile') ? 'block' : 'none';
+}
     }
 
     function id(id) {
@@ -1419,6 +1474,13 @@ async function loadEtfTaxData() {
         window.open(FRED_CRE_SPRD_URL, '_blank');
     }
     
+        function openSheetShortcut3(e){
+        if (e) e.preventDefault();
+
+        window.open(INV_COM_URL, '_blank');
+    }
+    
+
     function saveSettings(){
         GAS_URL = $('set-url').value.trim();
         localStorage.setItem('ibkr_gas_url', GAS_URL);
@@ -1453,7 +1515,7 @@ function syncData() {
     if (conn) { conn.textContent = 'Syncing...'; conn.className = ''; }
 
     // 1. Download latest data from Sheets
-    fetch(`${GAS_URL}?action=getAll`, {
+    return fetch(`${GAS_URL}?action=getAll`, {
         method: 'GET',
      //   mode: 'cors',
    //     cache: 'no-cache',
@@ -1529,7 +1591,7 @@ function syncData() {
     
 
         // 2. Immediate confirmation UI update
-        const ts = new Date().toLocaleString();
+        const ts = new Date().toLocaleString('en-CA', {hourCycle:'h23'});
         localStorage.setItem('ibkr_sync_time', ts);
         
         if (status) { status.textContent = '✔ Last synced: ' + ts; status.style.display = ''; }
@@ -1868,6 +1930,130 @@ function applyFilters() {
     renderTradesTable();
 }
     
+// ===== MANUAL TRANSFER RECONCILIATION =====
+
+async function loadManualReconciliation() {
+  const container = document.getElementById('transferReconciliation');
+  if (!container) {
+    console.error('transferReconciliation container not found');
+    return;
+  }
+
+  try {
+    const res = await fetch(`${GAS_URL}?action=getUnmatchedTransfersForManual`);
+    const data = await res.json();
+
+    console.log('Manual reconciliation data:', data);
+
+    if (!data.success) {
+      container.innerHTML = `<p style="color:red;">Error: ${data.error || 'Unknown backend error'}</p>`;
+      return;
+    }
+
+const renderList = (items) => (items || []).map(t => `
+  <label style="display:block; margin:4px 0;">
+    <input type="checkbox" class="recon-leg"
+           data-amount="${Number(t.amount)}"
+           data-currency="${t.currency || ''}"
+           data-row="${t._rowIndex}">
+    ${t.account || 'N/A'} — ${String(t.date).slice(0,10)} —
+    ${t.action || ''} — ${Number(t.amount).toFixed(2)} ${t.currency || ''}
+  </label>
+`).join('');
+
+    container.innerHTML = `
+  <h4>Unmatched Transfers</h4>
+  <p>Select the legs that belong together (total must equal 0.00).</p>
+  <div style="max-height:400px; overflow-y:auto; border:1px solid #ccc; padding:10px;">
+    ${renderList(data.all)}
+  </div>
+  <div style="margin-top:15px;">
+    <strong>Selected total:</strong>
+    <span id="reconTotal">0.00</span>
+    <button id="confirmManualMatch" onclick="confirmManualMatch()"
+            disabled style="margin-left:15px;">
+      Confirm Match
+    </button>
+  </div>
+`;
+    container.querySelectorAll('.recon-leg').forEach(cb => {
+      cb.addEventListener('change', updateReconTotal);
+    });
+
+  } catch (err) {
+    console.error('Manual reconciliation load failed:', err);
+    container.innerHTML = `<p style="color:red;">Failed to load: ${err.message}</p>`;
+  }
+}
+
+function updateReconTotal() {
+  let total = 0;
+  let currency = null;
+  let valid = true;
+
+  document.querySelectorAll('.recon-leg:checked').forEach(cb => {
+    const amt = parseFloat(cb.dataset.amount);
+    const cur = cb.dataset.currency;
+    if (currency === null) currency = cur;
+    else if (currency !== cur) valid = false;
+    total += amt;
+  });
+
+  document.getElementById('reconTotal').textContent =
+    total.toFixed(2) + ' ' + (currency || '');
+
+// in updateReconTotal(): replace the disabled line
+document.getElementById('confirmManualMatch').disabled =
+  document.querySelectorAll('.recon-leg:checked').length < 2;
+
+// in confirmManualMatch(): before the fetch
+const totalNow = parseFloat(document.getElementById('reconTotal').textContent);
+let force = false;
+if (Math.abs(totalNow) > 1.00) {
+  if (!confirm('Selected total is ' + totalNow.toFixed(2) + ', not 0. Match anyway?')) return;
+  force = true;
+}
+// add `force: force` to the JSON body
+}
+
+async function confirmManualMatch() {
+  const rowIndexes = [];
+  document.querySelectorAll('.recon-leg:checked').forEach(cb => {
+    rowIndexes.push(parseInt(cb.dataset.row, 10));
+  });
+
+  if (!rowIndexes.length) {
+    alert('Select at least one transfer leg.');
+    return;
+  }
+
+  const res = await fetch(GAS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      action: 'confirmManualTransferGroup',
+      groupId: 'TR-' + Date.now(),
+      rowIndexes: rowIndexes
+    })
+  });
+
+  const result = await res.json();
+  if (result.success) {
+    alert('Manual transfer group matched.');
+    loadManualReconciliation();
+  } else {
+    alert('Error: ' + result.error);
+  }
+}
+
+function normDateStr_(v) {
+  if (!v) return '';
+  if (v instanceof Date) {
+    return Utilities.formatDate(v, Session.getScriptTimeZone, 'yyyy-MM-dd');
+  }
+  return String(v).slice(0, 10);
+}
+
 
 
  function updateFilterDropdowns() {
@@ -2078,7 +2264,7 @@ function renderTradesTable(){
             };
 
             html += '<tr>' +
-                '<td>' + fmtDate(t.date) + '</td>' +
+                '<td>' + esc(formatActivityDateTime(t)) + '</td>' +
                 '<td>' + esc(t.account) + '</td>' +
                 '<td>' + esc(t.action) + '</td>' +
                 '<td>' + esc(t.symbol) + '</td>' +
@@ -2490,6 +2676,8 @@ async function updateAllPrices() {
             symbols: JSON.stringify(symbols)
         });
         
+        console.log("Fetching prices from GAS URL:", gas_url, "with params:", params.toString());
+
         const finalUrl = `${gas_url}${gas_url.includes('?') ? '&' : '?'}${params.toString()}`;
         
         const response = await fetch(finalUrl, { redirect: 'follow' });
@@ -2700,28 +2888,28 @@ function renderPerformanceControls() {
 
 function groupExternalFlowsByDate(transfers, accountFilter = 'ALL') {
   const map = {};
-
   (transfers || []).forEach(t => {
     const acct = String(t.account || '').trim();
     const action = String(t.action || '').toLowerCase();
     const date = String(t.date || '').slice(0, 10);
-
+    if (!date) return;
     if (accountFilter !== 'ALL' && acct !== accountFilter) return;
+
+    // Internal (matched) transfers cancel out in the All-accounts view
+    const groupId = String(t.reconciliationGroupId || '').trim();
+    const matched = groupId &&
+      String(t.reconciliationStatus || '').toUpperCase() === 'MATCHED';
+    if (matched && accountFilter === 'ALL') return;
 
     const cad = Math.abs(num(t.cadAmount, num(t.amount, 0) * num(t.exchRate, 1)));
 
     let flow = 0;
-
-    // Portfolio perspective:
-    // deposit/contribution into portfolio = positive external flow
-    // withdrawal out of portfolio = negative external flow
     if (action.includes('deposit')) flow = cad;
     else if (action.includes('withdraw')) flow = -cad;
-    else return; // exclude internal transfers
+    else return;
 
     map[date] = round2((map[date] || 0) + flow);
   });
-
   return map;
 }
 
@@ -4079,6 +4267,9 @@ function buildCashLedger() {
 
         var gross = qty * price;
         var netCash = action === 'buy' ? -(gross + comm) : (gross - comm);
+        if (wsBroker(t) === 'WEALTHSIMPLE' && t.netCashAmount !== '' && t.netCashAmount != null && Number.isFinite(Number(t.netCashAmount))) {
+            netCash = Number(t.netCashAmount);
+        }
 
         row.amount += netCash;
         row.cadBalance += netCash * fx;
@@ -4974,14 +5165,14 @@ async function loadHsbcPortfolio() {
             error: 'Configure the Google Sheets Web App URL first.'
         };
 
-        renderHsbcPortfolio();
+        if(portfolioSource==='HSBC')renderHsbcPortfolio();
         return hsbcPortfolio;
     }
 
     try {
         const url = new URL(GAS_URL);
         url.searchParams.set('action', 'getHsbcPortfolio');
-        url.searchParams.set('account', hsbcSelectedAccount);
+        url.searchParams.set('account', 'ALL');
 
         const response = await fetch(url.toString(), {
             cache: 'no-store',
@@ -5070,7 +5261,7 @@ async function loadHsbcPortfolio() {
 
     await loadHsbcPrices(symbols);
 
-    renderHsbcPortfolio();
+    if(portfolioSource==='HSBC')renderHsbcPortfolio();
 
     return hsbcPortfolio;
 }
@@ -5106,51 +5297,36 @@ function updateHsbcAccountOptions() {
 }
 
     
-function setHsbcAccount(value) {
-  hsbcSelectedAccount = String(value || 'ALL').toUpperCase();
-  loadHsbcPortfolio();
-}
-
-
+function setHsbcAccount(value) { return setPortfolioAccount(value); }
 
 function renderAllPortfolios() {
-  portfolioSource = 'ALL';
-
-  renderPortfolio();
-
-  const wrap = document.getElementById('port-table-wrap');
-
-  if (!wrap) return;
-
-  const hsbcSection = document.createElement('div');
-  hsbcSection.id = 'all-portfolio-hsbc-section';
-  hsbcSection.innerHTML =
-    '<div class="loading">Loading approved HSBC portfolio...</div>';
-
-  wrap.appendChild(hsbcSection);
-
-  const renderHsbc = function() {
-    const accounts = hsbcPortfolio.accounts || [];
-    const snapshot = accounts.find(function(account) {
-      return String(account.account) === String(hsbcSelectedAccount);
-    });
-
-    hsbcSection.innerHTML = snapshot
-      ? buildHsbcPortfolioHtml_(snapshot)
-      : '<div class="loading">No approved HSBC portfolio available.</div>';
-  };
-
-  if (hsbcPortfolio.loaded) {
-    renderHsbc();
-  } else {
-    loadHsbcPortfolio()
-      .then(renderHsbc)
-      .catch(function(err) {
-        console.error('HSBC approved load failed:', err);
-        hsbcSection.innerHTML =
-          '<div class="loading">Unable to load approved HSBC portfolio.</div>';
-      });
+  if(portfolioSource!=='ALL')return;
+  portfolioRenderingAllBase=true;
+  try{renderPortfolio();}finally{portfolioRenderingAllBase=false;}
+  var wrap=document.getElementById('port-table-wrap');if(!wrap)return;
+  var section=document.createElement('div');section.id='all-portfolio-hsbc-section';wrap.appendChild(section);
+  var selected=String(portCombinedAccount||'ALL');
+  var accounts=(hsbcPortfolio.accounts||[]).filter(function(account){
+    return selected==='ALL'||String(account.account)===selected;
+  });
+  if(!hsbcPortfolio.loaded&&hsbcPortfolio.error){
+    section.innerHTML='<p class="loading">'+esc(hsbcPortfolio.error)+'</p>';return;
   }
+  if(!hsbcPortfolio.loaded){
+    section.innerHTML='<div class="loading">Loading HSBC accounts...</div>';
+    ensurePortfolioHsbcAccounts().then(function(){if(portfolioSource==='ALL')renderAllPortfolios();});
+    return;
+  }
+  if(accounts.length){
+    section.innerHTML=accounts.map(function(account){
+      return '<h3 style="margin-top:25px;">HSBC account — '+esc(account.account||'')+'</h3>'+buildHsbcPortfolioHtml_(account);
+    }).join('');
+  }else if(selected==='ALL'){
+    section.innerHTML='<p class="loading">'+esc(hsbcPortfolio.error||'No HSBC accounts available.')+'</p>';
+  }
+  portCombinedControls();
+  // The shared banner independently selects matching HSBC accounts from cached trades.
+  if(typeof portRenderAllCards==='function')portRenderAllCards([]);
 }
 
 function buildHsbcPortfolioHtml_(snapshot) {
@@ -5177,11 +5353,7 @@ function buildHsbcPortfolioHtml_(snapshot) {
     bySection[section].push(holding);
   });
 
-  let html =
-    '<h3 style="margin-top:25px;">HSBC portfolio — approved snapshot</h3>' +
-    '<p style="color:#aaa;font-size:0.85em;">' +
-    'Approved HSBC statement: ' + esc(snapshot.sourceFileName || '') +
-    '</p>';
+let html = '';
 
   Object.keys(bySection).sort().forEach(function(section) {
     html +=
@@ -5967,6 +6139,12 @@ function getHsbcTradesForPosition(position) {
 
     
 function renderHsbcPortfolioAfterUTPrices() {
+  if(portfolioSource!=='HSBC')return;
+  hsbcSelectedAccount=String(portCombinedAccount||'ALL');
+  window.hsbcActiveTrades=(hsbcPortfolio.accounts||[]).filter(function(account){
+    return hsbcSelectedAccount==='ALL'||String(account.account)===hsbcSelectedAccount;
+  }).reduce(function(rows,account){return rows.concat(account.trades||[]);},[]);
+  portCombinedControls();
   const wrap = document.getElementById('port-table-wrap');
   const stats = document.getElementById('port-stats');
   const label = document.getElementById('hsbc-snapshot-label');
@@ -6019,10 +6197,8 @@ function renderHsbcPortfolioAfterUTPrices() {
   const hsbcGrandTotal = buildHsbcPortfolioGrandTotal(hsbcGroups);
 
   if (label) {
-    label.textContent = isAllAccounts
-      ? 'HSBC Portfolio — all HSBC accounts'
-      : 'HSBC Portfolio — ' + hsbcSelectedAccount;
-  }
+  label.textContent = '';
+}
 
   const valueByCurrency = {};
 
@@ -6432,7 +6608,9 @@ sortedTrades.forEach(function(t) {
         var act = (t.action || '').toLowerCase();
 
         if (act.includes('buy')) {
-            var cost = (q * p) + comm;
+            var cost = wsBroker(t) === 'WEALTHSIMPLE' && Number.isFinite(Number(t.amount))
+              ? Number(t.amount) + comm
+              : (q * p) + comm;
             positions[key].fifoLots.push({ q: q, c: cost });
             positions[key].acbTotalCost += cost;
             positions[key].qty += q;
@@ -6550,6 +6728,7 @@ var posArr = Object.values(positions).filter(function(p) {
     return qty > 0.001 || amount > 0.001 || cadBal > 0.001;
 });
 
+    window.portCombinedSnapshot = {positions: posArr.filter(function(p){return p.type === 'Stocks';}), dividends:(allDivs||[]).slice(), trades:(allTrades||[]).slice()};
     var grouped = {};
     posArr.forEach(function(p) {
         var k = p.type + '-' + p.account;
@@ -6591,7 +6770,7 @@ var acct = key.substring(dashIdx + 1);
 
         if (type === 'Stocks') {
             html += `<table class="portfolio-table" data-port-account="${esc(acct)}"><thead><tr>
-                <th>Symbol</th><th class="text-right">Qty</th><th class="text-right">Last</th><th class="text-right">Changes</th><th class="text-right">Changes %</th><th class="text-right">Daily P&amp;L</th><th class="text-right">MV</th>
+                <th>Symbol</th><th class="text-right">Qty</th><th class="text-right">Last <button type="button" class="port-basis-toggle" onclick="togglePortfolioNav()" aria-expanded="${portfolioNavVisible}" title="${portfolioNavVisible ? 'Hide NAV column' : 'Show NAV column'}">[${portfolioNavVisible ? '-' : '+'}]</button></th>${portfolioNavVisible ? '<th class="text-right">NAV</th>' : ''}<th class="text-right">Changes</th><th class="text-right">Changes %</th><th class="text-right">Daily P&amp;L</th><th class="text-right">MV</th>
                 <th class="text-right" style="border-left:2px solid #444; color:#aaa">Avg (FIFO)</th>
                 <th class="text-right" style="color:#aaa">Basis</th>
                 <th class="text-right" style="color:#aaa">G/L</th>
@@ -6636,6 +6815,7 @@ var acct = key.substring(dashIdx + 1);
                     <td>${esc(p.symbol)}</td>
                     <td class="text-right">${fmt(p.qty, 2)}</td>
                     <td class="text-right">$${fmt(curP)}</td>
+                    ${portfolioNavVisible ? `<td class="text-right">$${Number.isFinite(Number(quote.nav)) && Number(quote.nav) > 0 ? fmt(Number(quote.nav)) : '&mdash;'}</td>` : ''}
                     <td class="text-right ${changePctClass}">$${fmt(changeAbs)}</td>
                     <td class="text-right ${changePctClass}">${fmt(changePct, 2)}%</td>
                     <td class="text-right ${dailyPnLClass}">$${fmt(dailyPnL)}</td>
@@ -6654,7 +6834,7 @@ var acct = key.substring(dashIdx + 1);
             var totalWithCashCad = tMV + unusedCashCad;
 
             html += `<tr class="total-row" style="background:#111; font-weight:bold; border-top:2px solid #444">
-                <td>TOTAL (CAD)</td><td colspan="4"></td>
+                <td>TOTAL (CAD)</td><td colspan="${portfolioNavVisible ? 5 : 4}"></td>
                 <td class="text-right ${tDailyPnL > 0 ? 'pos-gain' : tDailyPnL < 0 ? 'pos-loss' : ''}">$${fmt(tDailyPnL)}</td>
                 <td class="text-right">$${fmt(tMV)}</td>
                 <td style="border-left:2px solid #444"></td>
@@ -6666,14 +6846,14 @@ var acct = key.substring(dashIdx + 1);
                 <td>CAD</td>
             </tr>
             <tr class="total-row" style="background:#0f1720; font-weight:bold;">
-                <td colspan="6">Unused Cash (CAD)</td>
+                <td colspan="${portfolioNavVisible ? 7 : 6}">Unused Cash (CAD)</td>
                 <td class="text-right">$${fmt(unusedCashCad)}</td>
-                <td colspan="7"></td>
+                <td colspan="${portfolioNavVisible ? 8 : 7}"></td>
             </tr>
             <tr class="total-row" style="background:#16202a; font-weight:bold; border-top:1px solid #333">
-                <td colspan="6">Account Total incl. Cash (CAD)</td>
+                <td colspan="${portfolioNavVisible ? 7 : 6}">Account Total incl. Cash (CAD)</td>
                 <td class="text-right">$${fmt(totalWithCashCad)}</td>
-                <td colspan="7"></td>
+                <td colspan="${portfolioNavVisible ? 8 : 7}"></td>
             </tr></tbody></table>`;
 
         } else {
@@ -6788,6 +6968,14 @@ var acct = key.substring(dashIdx + 1);
     enhancePortfolioTables_(document.getElementById('port-table-wrap'), 'IBKR');
 }
 
+
+var portfolioNavVisible = localStorage.getItem('portfolioNavVisible') !== '0';
+
+function togglePortfolioNav() {
+  portfolioNavVisible = !portfolioNavVisible;
+  localStorage.setItem('portfolioNavVisible', portfolioNavVisible ? '1' : '0');
+  renderPortfolio();
+}
 
 var portfolioBasisExpanded = {
   ibkrFifo: false,
@@ -7090,7 +7278,7 @@ function renderTransfersTable() {
 
     filteredTransfers.forEach(t => {
         html += `<tr>
-            <td>${fmtDate(t.date)}</td>
+            <td>${esc(formatActivityDateTime(t))}</td>
             <td>${esc(t.account)}</td>
             <td>${esc(t.action)}</td>
             <td>${esc(t.currency)}</td>
@@ -7311,7 +7499,7 @@ function renderTransfers() {
                     <tbody>
                         ${byAccount[acct].items.sort((a,b) => new Date(b.date) - new Date(a.date)).map(item => `
                             <tr>
-                                <td>${fmtDate(item.date)}</td>
+                                <td>${esc(formatActivityDateTime(item))}</td>
                                 <td>${esc(item.action)}</td>
                                 <td class="text-right">$${fmt(item.amount)}</td>
                                 <td>${esc(item.currency)}</td>
@@ -7582,6 +7770,9 @@ var totalFundGain = fundGains.reduce((s, r) => s + num(r.gainCAD, r.gain, 0), 0)
 
     
 async function processUpload() {
+  var wsFile = document.getElementById('up-ws-file');
+  if (wsFile && wsFile.files.length) { alert('Use the Wealthsimple Preview and Confirm import buttons.'); return; }
+
     const btn = $('import-btn');
     if (btn) {
         btn.innerText = "Processing...";
@@ -8089,13 +8280,13 @@ async function getBOCRate(currency, date) {
 
 window.addEventListener('load', function() {
     // 1. Set IBKR Portfolio as the default source
-    portfolioSource = 'IBKR';
+    portfolioSource = 'IBKR_WS';
 
     const portfolioSourceSelect =
         document.getElementById('portfolio-source');
 
     if (portfolioSourceSelect) {
-        portfolioSourceSelect.value = 'IBKR';
+        portfolioSourceSelect.value = 'IBKR_WS';
     }
 
     // 2. Initial UI Setup
@@ -8399,6 +8590,9 @@ ledger.realizedEvents.push({
 });
 }
 
+
+
+
 function applyTradeToLedger(ledger, trade) {
   if (trade.type === TxType.BUY) return buyIntoLedger(ledger, trade);
   if (trade.type === TxType.SELL) return sellFromLedgerFIFO(ledger, trade);
@@ -8679,6 +8873,1135 @@ function setPortfolioSource(value) {
   renderAllPortfolios();
 }
     
+
+// Wealthsimple UI and broker isolation. Requires Wealthsimple.gs and doPost routing.
+var wsState = {busy:false, csv:'', preview:null};
+function wsEsc(v) {
+  return String(v==null?'':v).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function wsNum(v,n) {
+  return v==null || v==='' || !Number.isFinite(Number(v))?'—':
+    Number(v).toLocaleString(undefined,{minimumFractionDigits:n,maximumFractionDigits:n});
+}
+function wsReset() {
+  wsState.csv='';wsState.preview=null;
+  document.getElementById('ws-commit-btn').disabled=true;
+  ['ws-tabs','ws-content','ws-status'].forEach(function(id){document.getElementById(id).textContent='';});
+}
+function wsBusy(value) {
+  wsState.busy=value;
+  ['up-ws-file','ws-preview-btn'].forEach(function(id){document.getElementById(id).disabled=value;});
+  var p=wsState.preview;
+  document.getElementById('ws-commit-btn').disabled=value || !p || !p.eligible || !p.addedCount;
+}
+function wsTable(headers,rows) {
+  if(!rows.length)return '<p style="color:#aaa;padding:12px;">No new records.</p>';
+  return '<table><thead><tr>'+headers.map(function(v){return '<th>'+wsEsc(v)+'</th>';}).join('')+
+    '</tr></thead><tbody>'+rows.map(function(row){return '<tr>'+row.map(function(v){return '<td>'+wsEsc(v)+'</td>';}).join('')+'</tr>';}).join('')+'</tbody></table>';
+}
+function wsRender(tab) {
+  var p=wsState.preview;if(!p)return;
+  var g={};p.records.forEach(function(x){(g[x.sheet]||(g[x.sheet]=[])).push(x.row);});
+  var nav=document.getElementById('ws-tabs');nav.replaceChildren();
+  ['Portfolio','Transactions','Transfers', 'Reconcile','Dividends','Issues'].forEach(function(name){
+    var btn=document.createElement('button');btn.type='button';btn.textContent=name;
+    btn.className='btn '+(tab===name?'btn-primary':'btn-secondary');
+    btn.setAttribute('aria-pressed',String(tab===name));
+    btn.onclick=function(){wsRender(name);};nav.appendChild(btn);
+  });
+  var html='<p style="color:#aaa;font-size:.8em;margin-bottom:8px;">New records only; duplicates excluded.</p>';
+  if(tab==='Transactions')html+=wsTable(['Date','Account','Action','Symbol','Qty','Price','Amount','Commission','CCY'],(g.Trades||[]).map(function(r){return [formatActivityDateTime(r),r.account,r.action,r.symbol,wsNum(r.quantity,4),wsNum(r.price,4),wsNum(r.amount,2),wsNum(r.commission,2),r.currency];}));
+  else if(tab==='Transfers')html+=wsTable(['Date','Account','Action','Amount','CCY','CAD value','From','Match'],(g.Transfers||[]).map(function(r){return [formatActivityDateTime(r),r.account,r.action,wsNum(r.amount,2),r.currency,wsNum(r.cadAmount,2),r.counterpartyBroker||'External',r.transferMatchStatus];}));
+  else if(tab==='Portfolio'){
+    var pos={};(g.Trades||[]).forEach(function(r){var k=JSON.stringify([r.account,r.symbol,r.currency]);if(!pos[k])pos[k]={a:r.account,s:r.symbol,c:r.currency,q:0};pos[k].q+=(r.action==='Sell'?-1:1)*Number(r.quantity);});
+    html+='<p style="color:#ffd54f;font-size:.8em;">Quantity changes only, not resulting holdings. No prices, cost basis or G/L are inferred.</p>';
+    html+=wsTable(['Account','Symbol','Quantity change','CCY'],Object.keys(pos).map(function(k){var x=pos[k];return [x.a,x.s,wsNum(x.q,4),x.c];}));
+  } else if(tab==='Dividends')html+='<p>Dividend activities are not supported by this importer yet; they block import and appear under Issues.</p>';
+  else {html+=wsTable(['CSV row','Issue'],p.issues.map(function(x){return [x.csvRow,x.message];}));html+='<ul style="padding-left:20px;">'+(p.warnings||[]).map(function(w){return '<li>'+wsEsc(w)+'</li>';}).join('')+'</ul>';}
+  document.getElementById('ws-content').innerHTML=html;
+}
+async function wsApi(action,payload){
+  if(!GAS_URL)throw new Error('Configure Google Sheets Web App URL first.');
+  var response=await fetch(GAS_URL,{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({},payload,{action:action}))});
+  if(!response.ok)throw new Error('HTTP '+response.status);
+  var result=await response.json();
+  if(!result||result.success!==true)throw new Error(result&&result.error||'Wealthsimple request failed.');
+  return result;
+}
+async function wsPreviewUpload(){
+  if(wsState.busy)return;
+  var file=document.getElementById('up-ws-file').files[0];
+  if(!file){document.getElementById('ws-status').textContent='Select a CSV first.';return;}
+  wsReset();wsBusy(true);
+  try{
+    var csv=await file.text();if(!csv.trim())throw new Error('Empty CSV.');
+    var p=await wsApi('previewWealthsimpleCsv',{csvString:csv});
+    if(!Array.isArray(p.records)||!Array.isArray(p.issues)||!p.previewHash)throw new Error('Unexpected preview response.');
+    wsState.csv=csv;wsState.preview=p;
+    document.getElementById('ws-status').textContent='Parsed '+p.parsedCount+' | New '+p.addedCount+' | Duplicates '+p.duplicateCount+' | Issues '+p.issues.length+'. Nothing saved.';
+    wsRender(p.issues.length?'Issues':'Transactions');
+  }catch(err){document.getElementById('ws-status').textContent='Preview failed: '+err.message;}
+  finally{wsBusy(false);}
+}
+async function wsCommitUpload(){
+  var p=wsState.preview;
+  if(wsState.busy||!p||!p.eligible||!p.addedCount)return;
+  if(!confirm('Import '+p.addedCount+' new Wealthsimple activities into Trades/Transfers?\nDuplicates skipped: '+p.duplicateCount+'\nTRANSFER_TF is IBKR-origin; no IBKR withdrawal will be created.\nPerformance will be blocked until transfer reconciliation is implemented.'))return;
+  wsBusy(true);
+  var written=false;
+  try{
+    var result=await wsApi('importWealthsimpleCsv',{csvString:wsState.csv,previewHash:p.previewHash,confirmed:true});
+    written=true;
+    wsState.preview=null;wsState.csv='';
+    document.getElementById('ws-status').textContent='Import confirmed: '+result.addedCount+' added, '+result.duplicateCount+' duplicates skipped. Reloading Sheets…';
+    await syncData();
+    document.getElementById('ws-status').textContent='Import confirmed. Added '+result.addedCount+'. Check the connection status to verify the Sheets reload succeeded. Re-preview before another import.';
+  }catch(err){
+    wsState.preview=null;wsState.csv='';
+    document.getElementById('ws-status').textContent=(written?'Import succeeded, but refresh failed. ':'Import outcome uncertain; some rows may have been written. ')+err.message+' Reload Sheets and run a fresh preview before any retry. No automatic retry was made.';
+  }finally{wsBusy(false);}
+}
+function wsBroker(row){
+  var broker=String(row&&row.broker||row&&row.source||'').trim().toUpperCase();
+  if(broker==='WEALTHSIMPLE')return broker;
+  var acct=String(row&&row.account||'').trim();
+  // Identify all records for an account once any imported row identifies its broker.
+  var known=[].concat(allTrades||[],allTransfers||[]).some(function(r){return String(r.account||'').trim()===acct && String(r.broker||r.source||'').toUpperCase()==='WEALTHSIMPLE';});
+  if(known)return 'WEALTHSIMPLE';
+  if(broker==='HSBC'||/^\d{3}-\d{3}-\d{3}-\d{3}$/.test(acct))return 'HSBC';
+  return broker||'IBKR';
+}
+var WS_TREAT_UNMATCHED_AS_NEW_MONEY = true;   // set false to restore the hard block
+
+function wsHasImportedRecords() {
+  return [].concat(allTrades || [], allTransfers || []).some(function (r) {
+    return String(r.broker || r.source || '').toUpperCase() === 'WEALTHSIMPLE';
+  });
+}
+
+function wsUnmatchedTransfers() {
+  return (allTransfers || []).filter(function (t) {
+    var matched = String(t.reconciliationGroupId || '').trim() &&
+                  String(t.reconciliationStatus || '').toUpperCase() === 'MATCHED';
+    return !matched && /deposit|withdraw|transfer/i.test(String(t.action || ''));
+  });
+}
+
+// Returns true when Performance must be blocked.
+function wsPerformanceNotice() {
+  var el = document.getElementById('page-performance');
+  var old = document.getElementById('ws-performance-warning');
+  if (old) old.remove();
+  if (!wsHasImportedRecords()) return false;
+
+  var unmatched = wsUnmatchedTransfers();
+  var block = !WS_TREAT_UNMATCHED_AS_NEW_MONEY && unmatched.length > 0;
+
+  if (el && (block || unmatched.length)) {
+    var note = document.createElement('div');
+    note.id = 'ws-performance-warning';
+    note.className = 'lot-gap-banner';
+    if (block) {
+      note.textContent = 'Performance is temporarily unavailable after Wealthsimple import. ' +
+        'IBKR ↔ Wealthsimple transfers must be reconciled. Existing history has not been rebuilt by this importer.';
+    } else {
+      var net = unmatched.reduce(function (s, t) {
+        return s + (parseFloat(t.cadAmount != null && t.cadAmount !== '' ? t.cadAmount : t.amount) || 0);
+      }, 0);
+      note.textContent = 'Performance includes ' + unmatched.length +
+        ' unreconciled transfer(s) (net ' + net.toFixed(2) +
+        ' CAD) treated as new money. Reconcile them for exact results.';
+    }
+    el.prepend(note);
+  }
+
+  if (block) {
+    ['perf-stats', 'perf-annual-chart-wrap', 'equity-drawdown-wrap'].forEach(function (id) {
+      var e = document.getElementById(id);
+      if (e) e.replaceChildren();
+    });
+  }
+  return block;
+}
+// Isolate synchronous Portfolio calculations, including cash/fund helpers.
+var wsOriginalRenderPortfolio=renderPortfolio;
+renderPortfolio=function(){
+  if(portfolioSource==='HSBC'||portfolioSource==='HSBC_REVIEW')return wsOriginalRenderPortfolio.apply(this,arguments);
+  var source=portfolioSource;
+  var saved=[allTrades,allTransfers,allDivs,allFxTrades,allInterest];
+  function scope(r){var broker=wsBroker(r);return (portCombinedAccount==='ALL' || String(r.account||'')===portCombinedAccount) && (source==='WEALTHSIMPLE'?broker==='WEALTHSIMPLE':(source==='ALL'||source==='IBKR_WS')?broker!=='HSBC':broker==='IBKR');}
+  // Resolve all broker classifications before replacing any global arrays.
+  var scoped=saved.map(function(rows){return (rows||[]).filter(scope);});
+  try{allTrades=scoped[0];allTransfers=scoped[1];allDivs=scoped[2];allFxTrades=scoped[3];allInterest=scoped[4];return wsOriginalRenderPortfolio.apply(this,arguments);}
+  finally{allTrades=saved[0];allTransfers=saved[1];allDivs=saved[2];allFxTrades=saved[3];allInterest=saved[4];}
+};
+var wsOriginalSetPortfolioSource=setPortfolioSource;
+setPortfolioSource=function(value){
+  portCombinedAccount='ALL';
+  if(value!=='WEALTHSIMPLE' && value!=='IBKR_WS')return wsOriginalSetPortfolioSource(value);
+  portfolioSource=value;
+  ['hsbc-account','hsbc-account-label'].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display='none';});
+  var label=document.getElementById('hsbc-snapshot-label');if(label)label.textContent='';
+  var filter=document.getElementById('port-subfilter');if(filter)filter.disabled=false;
+  renderPortfolio();
+};
+// Interim protection: block only when the flag says so. Otherwise warn and continue.
+var wsOriginalLoadPerformance = loadPerformanceTab;
+loadPerformanceTab = async function () {
+  if (wsPerformanceNotice()) return;
+  return wsOriginalLoadPerformance.apply(this, arguments);
+};
+
+var wsOriginalRenderPerf = renderPerfStats;
+renderPerfStats = async function () {
+  if (wsPerformanceNotice()) return;
+  return wsOriginalRenderPerf.apply(this, arguments);
+};
+
+var wsOriginalRenderDrawdown = renderEquityDrawdown;
+renderEquityDrawdown = function () {
+  if (wsPerformanceNotice()) return;
+  return wsOriginalRenderDrawdown.apply(this, arguments);
+};
+
+var wsOriginalHistoryBuild = triggerDailyHistoryBuild;
+triggerDailyHistoryBuild = async function () {
+  // Rebuild is needed so Wealthsimple gets DailyHistory rows; never block it.
+  return wsOriginalHistoryBuild.apply(this, arguments);
+};
+
+function formatActivityDateTime(record) {
+ record=record||{};
+ if(String(record.broker||record.source||'').toUpperCase()!=='WEALTHSIMPLE')return fmtDate(record.date);
+ var dt=String(record.activityDateTime||'').trim();
+ if(/^\d{4}-\d{2}-\d{2}[T ]([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(dt))return dt.replace('T',' ');
+ var day=String(record.date||'').trim(),time=String(record.effectiveTime||'').trim();
+ return /^\d{4}-\d{2}-\d{2}$/.test(day)&&/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)?day+' '+time:fmtDate(record.date);
+}
+
+var portCombinedAccount='ALL';
+var portMergeStocks=false;
+function portGroupStocks(positions,merge){
+ var result={};
+ positions.forEach(function(p){
+  var key=JSON.stringify([String(p.symbol||'').trim().toUpperCase(),String(p.currency||'').trim().toUpperCase(),merge?'':p.account]);
+  if(!result[key])result[key]={symbol:p.symbol,currency:p.currency,qty:0,fifo:0,acb:0,members:[],gap:false};
+  var g=result[key];g.qty+=Number(p.qty)||0;g.fifo+=(p.fifoLots||[]).reduce(function(sum,l){return sum+(Number(l.c)||0);},0);
+  g.acb+=Number(p.acbTotalCost)||0;g.members.push(p);g.gap=g.gap||!!p.hasLotGap;
+ });
+ return Object.keys(result).map(function(k){return result[k];}).sort(function(a,b){return String(a.symbol).localeCompare(String(b.symbol))||String(a.currency).localeCompare(String(b.currency));});
+}
+function portfolioAccountOptions(source) {
+  var accounts = new Map();
+  [].concat(allTrades||[],allTransfers||[],allDivs||[],allInterest||[],allFxTrades||[]).forEach(function(row){
+    var account=String(row.account||'').trim(),broker=wsBroker(row);
+    if(!account||broker==='HSBC')return;
+    if(source==='ALL'||(source==='IBKR'&&broker==='IBKR')||
+      (source==='WEALTHSIMPLE'&&broker==='WEALTHSIMPLE')||
+      (source==='IBKR_WS'&&(broker==='IBKR'||broker==='WEALTHSIMPLE')))accounts.set(account,broker);
+  });
+  if(source==='HSBC'||source==='ALL'){
+    (hsbcPortfolio.accounts||[]).forEach(function(row){
+      var account=String(row.account||'').trim();if(account)accounts.set(account,'HSBC');
+    });
+  }
+  return Array.from(accounts,function(entry){return {account:entry[0],broker:entry[1]};})
+    .sort(function(a,b){return a.account.localeCompare(b.account);});
+}
+function portCombinedControls(){
+  var source=String(portfolioSource||'IBKR');
+  var panel=document.getElementById('port-combined-controls');
+  if(panel)panel.style.display=source==='HSBC_REVIEW'?'none':'inline-flex';
+  ['hsbc-account','hsbc-account-label'].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display='none';});
+  if(source==='HSBC_REVIEW')return;
+  var select=document.getElementById('port-combined-account');if(!select)return;
+  var options=portfolioAccountOptions(source);
+  // Do not invalidate a pending HSBC choice until the initial account load completes.
+  if(portCombinedAccount!=='ALL'&&!options.some(function(o){return o.account===portCombinedAccount;})&&
+     ((source!=='HSBC'&&source!=='ALL')||hsbcPortfolio.loaded))portCombinedAccount='ALL';
+  select.replaceChildren();
+  var all=document.createElement('option');all.value='ALL';all.textContent='All accounts';select.appendChild(all);
+  options.forEach(function(o){var option=document.createElement('option');option.value=o.account;
+    option.textContent=(o.broker==='WEALTHSIMPLE'?'WS':o.broker)+' · '+o.account;select.appendChild(option);});
+  select.value=portCombinedAccount;
+  var merge=document.getElementById('port-merge-stocks');
+  if(merge){merge.checked=portMergeStocks;merge.parentElement.style.display=source==='HSBC'?'none':'inline-flex';
+    merge.title=source==='ALL'?'Merge matching IBKR/WS holdings; HSBC retains its own tables.':'';}
+}
+function portRenderAllCards(hsbcPositions){
+ var stats=document.getElementById('port-stats'),snapshot=window.portCombinedSnapshot;
+ if(!stats||!snapshot)return;
+ var positions=snapshot.positions.slice();
+ if(Array.isArray(hsbcPositions))positions=positions.concat(hsbcPositions);
+ var byCurrency={},count=0;
+ positions.forEach(function(pos){
+  var qty=Number(pos.qty!=null?pos.qty:pos.quantity)||0;if(!qty)return;count++;
+  var quote=(window.currentPrices||{})[pos.symbol]||{};
+  var price=Number(quote.price!=null?quote.price:quote.last);
+  var mv=Number.isFinite(price)&&price>0?price*qty:Number(pos.marketValue)||0;
+  var currency=String(pos.currency||'UNKNOWN').toUpperCase();
+  byCurrency[currency]=(byCurrency[currency]||0)+mv;
+ });
+ var rows=Object.keys(byCurrency).sort().map(function(currency){
+  return '<div style="display:flex;justify-content:space-between;gap:12px;"><span>'+esc(currency)+'</span><span>'+byCurrency[currency].toLocaleString('en-CA',{minimumFractionDigits:2,maximumFractionDigits:2})+'</span></div>';
+ }).join('')||'<div style="color:#aaa;">No holdings</div>';
+ stats.innerHTML='<div class="stat-card" style="text-align:left;"><div class="lbl" style="margin:0 0 8px;">Market value by currency</div>'+rows+'</div>'+
+  '<div class="stat-card"><div class="val">'+count+'</div><div class="lbl">Holdings</div></div>';
+}
+function portUpdateStickyTop_(){
+  var chrome=document.getElementById('dashboard-fixed-chrome');
+  document.documentElement.style.setProperty('--port-sticky-top',(chrome?chrome.offsetHeight:0)+'px');
+}
+window.addEventListener('resize',portUpdateStickyTop_);
+// Moves each account's TOTAL / Unused Cash / Account Total rows into the combined stock table
+// so every value sits under the same column heading, and the heading can stay frozen.
+function portMoveAccountTotals_(root,container){
+  var table=container.querySelector('table.port-combined-table');
+  if(!table||!table.tHead||!table.tHead.rows[0])return;
+  var headCells=Array.prototype.slice.call(table.tHead.rows[0].cells);
+  var N=headCells.length;
+  var detail=headCells.map(function(c){return c.getAttribute('data-port-basis-detail');});
+  function blank(j){var td=document.createElement('td');if(detail[j])td.setAttribute('data-port-basis-detail',detail[j]);return td;}
+  var foot=document.createElement('tfoot');foot.className='port-account-totals';
+  var moved=false;
+  root.querySelectorAll('table[data-port-account]').forEach(function(src){
+    var rows=Array.prototype.slice.call(src.querySelectorAll('tr.total-row'));
+    if(!rows.length)return;
+    moved=true;
+    var titleRow=document.createElement('tr');titleRow.className='port-account-title';
+    var titleCell=document.createElement('td');titleCell.colSpan=N;
+    titleCell.textContent=src.getAttribute('data-port-account')+' (Stocks)';
+    titleRow.appendChild(titleCell);foot.appendChild(titleRow);
+    rows.forEach(function(tr){
+      var out=document.createElement('tr');
+      out.className=tr.className;
+      if(tr.getAttribute('style'))out.setAttribute('style',tr.getAttribute('style'));
+      var col=0;
+      Array.prototype.forEach.call(tr.cells,function(cell,idx){
+        if(col>=N)return;
+        var span=cell.colSpan||1;
+        var isBlank=!cell.textContent.trim();
+        if(span>1&&isBlank){
+          for(var n=0;n<span&&col<N;n++){out.appendChild(blank(col));col++;}
+          return;
+        }
+        var copy=cell.cloneNode(true);
+        copy.removeAttribute('hidden');
+        copy.removeAttribute('data-port-basis-detail');
+        if(span>1){
+          copy.colSpan=idx===0?span+1:span;
+          out.appendChild(copy);col+=copy.colSpan;
+        }else{
+          copy.colSpan=1;
+          if(detail[col])copy.setAttribute('data-port-basis-detail',detail[col]);
+          out.appendChild(copy);col++;
+          if(idx===0){out.appendChild(blank(col));col++;}
+        }
+      });
+      while(col<N){out.appendChild(blank(col));col++;}
+      while(col>N&&out.lastElementChild&&!out.lastElementChild.textContent.trim()){
+        col-=out.lastElementChild.colSpan||1;out.removeChild(out.lastElementChild);
+      }
+      foot.appendChild(out);
+    });
+    var node=src.parentElement&&src.parentElement.classList.contains('port-enhanced-scroll')?src.parentElement:src;
+    var prev=node.previousElementSibling;
+    if(prev&&prev.tagName==='H3')prev.style.display='none';
+    node.style.display='none';
+  });
+  if(moved)table.appendChild(foot);
+}
+function portRenderCombinedStocks(){
+ if(['IBKR','WEALTHSIMPLE','IBKR_WS','ALL'].indexOf(portfolioSource)<0)return;
+ var root=document.getElementById('port-table-wrap'),snapshot=window.portCombinedSnapshot;
+ if(!root||!snapshot)return;
+ var old=document.getElementById('port-combined-stocks');if(old)old.remove();
+ root.querySelectorAll('table[data-port-account]').forEach(function(table){
+  var thead=table.querySelector('thead');if(thead)thead.style.display='none';
+  table.querySelectorAll('tbody tr').forEach(function(tr){if(!tr.classList.contains('total-row'))tr.style.display='none';});
+ });
+ var allPositions=snapshot.positions.slice();
+
+ var groups=portGroupStocks(allPositions,portMergeStocks);
+ var brokerByAccount={};snapshot.trades.forEach(function(t){brokerByAccount[t.account]=wsBroker(t)==='WEALTHSIMPLE'?'WS':'IBKR';});
+ if(portfolioSource==='ALL'&&Array.isArray(window.portHsbcCombinedPositions))window.portHsbcCombinedPositions.forEach(function(p){brokerByAccount[p.account]='HSBC';});
+ var headings=['Symbol','Broker / Account','Qty','Last','Changes','Changes %','Daily P&L','MV'];
+ var html='<h3 style="margin:16px 0 8px;">Stocks'+(portMergeStocks?' — merged':' — by account')+'</h3>'+
+ '<p style="font-size:.78em;color:#aaa;">Combined ACB is the sum of recorded account bases, not a tax recalculation. Matching uses exact ticker + currency; listing aliases are not inferred. Account totals and unused cash remain below.</p>'+
+ '<div class="port-combined-wrap"><table class="port-combined-table"><thead><tr>'+headings.map(function(x){
+   if(x==='Last'){
+     return '<th class="text-right">Last <button type="button" class="port-basis-toggle" onclick="togglePortfolioNav()" aria-expanded="'+portfolioNavVisible+'" title="'+(portfolioNavVisible?'Hide NAV column':'Show NAV column')+'">['+(portfolioNavVisible?'-':'+')+']</button></th>'
+       +(portfolioNavVisible?'<th class="text-right">NAV</th>':'');
+   }
+   return '<th>'+esc(x)+'</th>';
+ }).join('')+
+ '<th>'+portfolioBasisHeading('ibkrFifo','Avg (FIFO)')+'</th><th data-port-basis-detail="ibkrFifo">Basis</th><th data-port-basis-detail="ibkrFifo">G/L</th>'+
+ '<th>'+portfolioBasisHeading('ibkrAcb','Avg (ACB)')+'</th><th data-port-basis-detail="ibkrAcb">Total ACB</th><th data-port-basis-detail="ibkrAcb">G/L</th><th>CCY</th>'+portfolioDividendHeadings()+'</tr></thead><tbody>';
+ var totals={};
+ function number(x,n){return Number.isFinite(x)?wsNum(x,n==null?2:n):'—';}
+ function td(x,cls,attr){return '<td class="text-right '+(cls||'')+'" '+(attr||'')+'>'+x+'</td>';}
+ groups.forEach(function(g){
+  var quote=(window.currentPrices||{})[g.symbol]||{};
+  var price=Number(quote.price??quote.last),prev=Number(quote.prevClose??quote.previousClose??quote.close);
+  var known=Number.isFinite(price)&&price>0,hasPrev=known&&Number.isFinite(prev)&&prev>0;
+  var mv=known?price*g.qty:NaN,change=hasPrev?price-prev:NaN,daily=hasPrev?change*g.qty:NaN;
+  var accounts=new Set(g.members.map(function(p){return String(p.account);}));
+  var dividendRows=snapshot.dividends.filter(function(d){return accounts.has(String(d.account))&&String(d.symbol||'').trim().toUpperCase()===String(g.symbol).trim().toUpperCase();}).map(function(d){return Object.assign({},d,{account:'__MERGED__'});});
+  var index=buildPortfolioDividendIndex(dividendRows);
+  var label=portMergeStocks?Array.from(new Set(g.members.map(function(p){return brokerByAccount[p.account]||'IBKR';}))).join(' + '):String(g.members[0].account||'');
+  var breakdown='<details><summary>'+esc(label)+'</summary>'+
+  '<table><thead><tr><th>Account</th><th>Qty</th><th>FIFO basis</th><th>Recorded ACB</th></tr></thead><tbody>'+g.members.map(function(p){return '<tr><td>'+esc((brokerByAccount[p.account]||'IBKR')+' · '+p.account)+'</td><td>'+number(Number(p.qty),4)+'</td><td>'+number((p.fifoLots||[]).reduce(function(s,l){return s+Number(l.c);},0))+'</td><td>'+number(Number(p.acbTotalCost))+'</td></tr>';}).join('')+'</tbody></table></details>';
+  html+='<tr'+portfolioCurrencyRowAttrs(g.currency)+'><td>'+esc(g.symbol)+(g.gap?'<br><small>Basis incomplete</small>':'')+'</td><td>'+breakdown+'</td>'+td(number(g.qty,4))+td(number(known?price:NaN))+(portfolioNavVisible?td(Number.isFinite(Number(quote.nav))&&Number(quote.nav)>0?number(Number(quote.nav)):'—'):'')+td(number(change))+td(hasPrev?number(change/prev*100)+'%':'—')+td(number(daily),daily>=0?'pos-gain':'pos-loss')+td(number(mv))+
+  td(g.gap?'—':number(g.qty?g.fifo/g.qty:NaN,3))+td(g.gap?'—':number(g.fifo),'','data-port-basis-detail="ibkrFifo"')+td(g.gap?'—':number(mv-g.fifo),known?(mv-g.fifo>=0?'pos-gain':'pos-loss'):'','data-port-basis-detail="ibkrFifo"')+
+  td(g.gap?'—':number(g.qty?g.acb/g.qty:NaN,3))+td(g.gap?'—':number(g.acb),'','data-port-basis-detail="ibkrAcb"')+td(g.gap?'—':number(mv-g.acb),known?(mv-g.acb>=0?'pos-gain':'pos-loss'):'','data-port-basis-detail="ibkrAcb"')+'<td class="port-currency-label">'+esc(g.currency)+'</td>'+portfolioDividendCells(index,'__MERGED__',g.symbol)+'</tr>';
+  var t=totals[g.currency]||(totals[g.currency]={mv:0,complete:true});if(known)t.mv+=mv;else t.complete=false;
+ });
+ html+='</tbody></table></div>';
+ if(!groups.length)html+='<p>No stock holdings match this selection.</p>';
+ html+='<p style="margin-top:10px;font-size:.82em;">'+Object.keys(totals).sort().map(function(c){var t=totals[c];return esc(c)+' stock market value: '+number(t.mv)+(t.complete?'':' (partial — some quotes unavailable)');}).join(' | ')+'</p>';
+ var container=document.createElement('div');container.id='port-combined-stocks';container.innerHTML=html;root.prepend(container);portMoveAccountTotals_(root,container);applyPortfolioBasisVisibility();portUpdateStickyTop_();
+}
+var portBeforeCombinedRender=renderPortfolio;
+renderPortfolio=function(){portCombinedControls();var result=portBeforeCombinedRender.apply(this,arguments);portRenderCombinedStocks();return result;};
+var portBeforeCombinedSource=setPortfolioSource;
+setPortfolioSource=function(value){var result=portBeforeCombinedSource(value);portCombinedControls();return result;};
+
+// Paste inside the existing main <script>, immediately before syncVersion();
+// Adapts trade-backed HSBC accounts for the ALL-view snapshot renderer.
+(function () {
+  'use strict';
+  var originalRenderer = buildHsbcPortfolioHtml_;
+  buildHsbcPortfolioHtml_ = function (account) {
+    account = account || {};
+    if (Array.isArray(account.holdings) && account.holdings.length) {
+      return originalRenderer(account);
+    }
+    var trades = Array.isArray(account.trades) ? account.trades : [];
+    var positions = buildHsbcPositionsFromTrades(trades, window.currentPrices || {});
+    if (!positions.length) {
+      return '<p class="loading">' +
+        (trades.length
+          ? 'No open HSBC positions were produced from this account\'s loaded trades.'
+          : 'No holdings or trades were returned for this HSBC account.') +
+        '</p>';
+    }
+    var adapted = Object.assign({}, account, {
+      holdings: positions.map(function (position) {
+        return {
+          symbol: position.symbol,
+          description: position.description || '',
+          section: /^U\d{4,6}$/.test(String(position.symbol || '').toUpperCase())
+            ? 'UNIT TRUSTS' : 'STOCKS',
+          quantity: position.quantity,
+          unitPrice: position.last,
+          marketValue: position.marketValue,
+          currency: position.currency
+        };
+      })
+    });
+    return originalRenderer(adapted);
+  };
+})();
+
+// Paste at the END of the existing main <script>, before syncVersion();
+// Keep earlier patches above this one. Replaces only the Portfolio summary banner.
+(function () {
+  'use strict';
+  var style = document.createElement('style');
+  style.textContent = `
+    #port-stats.pu-banner {
+      display:grid !important; grid-template-columns:minmax(0,1fr) 135px !important;
+      gap:16px; align-items:stretch;
+    }
+    #port-stats.pu-banner .stat-card { min-width:0; margin:0; }
+    #port-stats.pu-banner .pu-values { text-align:left; padding:16px; }
+    #port-stats.pu-banner .pu-currencies {
+      display:flex; flex-wrap:nowrap; gap:30px;
+      overflow-x:auto; padding:8px 0 4px;
+    }
+    #port-stats.pu-banner .pu-currency { flex:1 0 auto; white-space:nowrap; }
+    #port-stats.pu-banner .pu-code { color:#aaa; font-size:.8em; margin-bottom:4px; }
+    #port-stats.pu-banner .pu-amount { color:#e0e0e0; font-size:1.2em; font-weight:600; }
+    #port-stats.pu-banner .pu-count {
+      display:flex; flex-direction:column; justify-content:center; padding:12px;
+    }
+    #port-stats.pu-banner .pu-note { color:#aaa; font-size:.72em; margin-top:3px; }
+    @media(max-width:600px) {
+      #port-stats.pu-banner { grid-template-columns:minmax(0,1fr) 90px !important; gap:8px; }
+      #port-stats.pu-banner .pu-currencies { gap:20px; }
+      #port-stats.pu-banner .pu-amount { font-size:1em; }
+    }
+  `;
+  document.head.appendChild(style);
+
+  function holdingsForSource() {
+    var source = String(portfolioSource || 'IBKR').toUpperCase();
+    if (source === 'HSBC_REVIEW') return null;
+    var positions = [];
+    if (source !== 'HSBC') {
+      var snapshot = window.portCombinedSnapshot;
+      if (!snapshot || !Array.isArray(snapshot.positions)) return null;
+      positions = snapshot.positions.slice();
+    }
+    if (source === 'HSBC' || source === 'ALL') {
+      var accounts = (typeof hsbcPortfolio !== 'undefined' && hsbcPortfolio.accounts) || [];
+      var selected = String(portCombinedAccount || 'ALL');
+      accounts.forEach(function (account) {
+        if (selected !== 'ALL' && String(account.account) !== selected) return;
+        // Use the same HSBC position engine as the working HSBC portfolio view.
+        var rows = buildHsbcPositionsFromTrades(account.trades || [], window.currentPrices || {});
+        positions = positions.concat(rows);
+      });
+    }
+    return positions;
+  }
+
+  function summarise(positions, prices) {
+    var currencies = Object.create(null), count = 0;
+    positions.forEach(function (p) {
+      var qty = Number(p.qty != null ? p.qty : p.quantity);
+      if (!Number.isFinite(qty) || Math.abs(qty) < 0.000001) return;
+      count++;
+      var ccy = String(p.currency || 'UNKNOWN').trim().toUpperCase();
+      var bucket = currencies[ccy] || (currencies[ccy] = {value:0, missing:0});
+      var q = prices[p.symbol] || {};
+      var price = Number(q.price != null ? q.price : q.last);
+      if (Number.isFinite(price) && price > 0) {
+        bucket.value += price * qty;
+      } else {
+        var existing = Number(p.marketValue), last = Number(p.last);
+        if (p.marketValue != null && Number.isFinite(existing) && last > 0) bucket.value += existing;
+        else bucket.missing++;
+      }
+    });
+    return {currencies:currencies, count:count};
+  }
+
+  function paint() {
+    var target = document.getElementById('port-stats');
+    if (!target) return;
+    var positions = holdingsForSource();
+    if (positions === null) { target.classList.remove('pu-banner'); return; }
+    var data = summarise(positions, window.currentPrices || {});
+    var currencies = Object.keys(data.currencies).sort();
+    var rows = currencies.map(function (ccy) {
+      var total = data.currencies[ccy];
+      return '<div class="pu-currency"><div class="pu-code">' + esc(ccy) + '</div>' +
+        '<div class="pu-amount">' + total.value.toLocaleString('en-CA', {
+          minimumFractionDigits:2, maximumFractionDigits:2
+        }) + '</div>' + (total.missing
+          ? '<div class="pu-note">Partial · ' + total.missing + ' missing quote(s)</div>' : '') + '</div>';
+    }).join('') || '<div class="pu-note">No open holdings</div>';
+    target.classList.add('pu-banner');
+    target.innerHTML = '<div class="stat-card pu-values">' +
+      '<div class="lbl" style="margin-top:0;">Market value by currency</div>' +
+      '<div class="pu-currencies">' + rows + '</div></div>' +
+      '<div class="stat-card pu-count"><div class="val">' + data.count + '</div>' +
+      '<div class="lbl">Holdings</div></div>';
+  }
+
+  // Refresh after synchronous positions are calculated and after HSBC async loads.
+  var previousPortfolio = renderPortfolio;
+  renderPortfolio = function () {
+    var result = previousPortfolio.apply(this, arguments); paint(); return result;
+  };
+  var previousHsbc = renderHsbcPortfolioAfterUTPrices;
+  renderHsbcPortfolioAfterUTPrices = function () {
+    var result = previousHsbc.apply(this, arguments); paint(); return result;
+  };
+  // ALL's load-completion callback calls this existing summary hook.
+  if (typeof portRenderAllCards === 'function') portRenderAllCards = function () { paint(); };
+  paint();
+})();
+
+// Add AFTER the earlier patches, inside the main <script>, before syncVersion();
+(function () {
+  'use strict';
+  var style=document.createElement('style');
+  style.textContent=`
+    #port-stats.pu-banner .pu-currency {
+      display:grid; grid-template-columns:auto auto; justify-content:start;
+      align-items:baseline; column-gap:9px; row-gap:3px;
+    }
+    #port-stats.pu-banner .pu-code { margin:0; }
+    #port-stats.pu-banner .pu-amount { color:#e94560 !important; }
+    #port-stats.pu-banner .pu-note { grid-column:1 / -1; }
+    #latest-upload-indicator { display:inline-flex; flex-wrap:wrap; gap:6px 16px; vertical-align:middle; }
+    #latest-upload-indicator .latest-upload-row { display:inline-flex; align-items:baseline; gap:6px; }
+  `;
+  document.head.appendChild(style);
+
+  function dayOf(value) {
+    if(value==null||value==='')return '';
+    var text=String(value).trim(),match=/^(\d{4}-\d{2}-\d{2})(?:$|[T ])/ .exec(text);
+    if(match){
+      var check=new Date(match[1]+'T12:00:00Z');
+      return !isNaN(check.getTime())&&check.toISOString().slice(0,10)===match[1]?match[1]:'';
+    }
+    var d=value instanceof Date?value:new Date(value);
+    if(isNaN(d.getTime()))return '';
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  }
+  function latest(rows){
+    return (rows||[]).reduce(function(max,row){
+      var date=dayOf(row.date||row.effective_date||row.activityDateTime);
+      return date>max?date:max;
+    },'');
+  }
+  function updateHeader(){
+    var target=document.getElementById('latest-upload-indicator');if(!target)return;
+    var rows=[].concat(typeof allTrades!=='undefined'?allTrades:[],
+      typeof allDivs!=='undefined'?allDivs:[],typeof allTransfers!=='undefined'?allTransfers:[],
+      typeof allFxTrades!=='undefined'?allFxTrades:[],typeof allInterest!=='undefined'?allInterest:[]);
+    var groups={IBKR:[],HSBC:[],WS:[]};
+    rows.forEach(function(row){
+      var broker=typeof wsBroker==='function'?wsBroker(row):String(row.broker||row.source||'IBKR').toUpperCase();
+      if(broker==='WEALTHSIMPLE'||broker==='WS')groups.WS.push(row);
+      else if(broker==='HSBC')groups.HSBC.push(row);
+      else if(broker==='IBKR')groups.IBKR.push(row);
+    });
+    groups.HSBC=groups.HSBC.concat(window.hsbcActiveTrades||[],window.hsbcDividends||[]);
+    if(typeof hsbcPortfolio!=='undefined'){
+      (hsbcPortfolio.accounts||[]).forEach(function(a){groups.HSBC=groups.HSBC.concat(a.trades||[],a.dividends||[]);});
+    }
+    var hsbcDate=latest(groups.HSBC),metadata=dayOf(window.hsbcLatestRecordDate);
+    if(metadata>hsbcDate)hsbcDate=metadata;
+    var dates={IBKR:latest(groups.IBKR),HSBC:hsbcDate,WS:latest(groups.WS)};
+    var html=['IBKR','HSBC','WS'].map(function(broker){
+      return '<div class="latest-upload-row"><span class="latest-upload-label">'+broker+'</span>'+
+        '<span class="latest-upload-date">'+(dates[broker]||'No records')+'</span></div>';
+    }).join('');
+    if(target.innerHTML!==html)target.innerHTML=html;
+  }
+  // Header dates must use the full restored data, not temporarily broker-scoped arrays.
+  var queued=false;
+  function scheduleHeader(){
+    if(queued)return;queued=true;
+    Promise.resolve().then(function(){queued=false;updateHeader();});
+  }
+  renderLatestUploadIndicator=function(){scheduleHeader();};
+
+  function to24Hour(text){
+    return String(text||'').replace(/\b(0?[1-9]|1[0-2]):(\d{2})(:\d{2})?\s*([AP])\.?M\.?\b/gi,
+      function(_,hours,minutes,seconds,period){
+        var hour=Number(hours)%12+(period.toUpperCase()==='P'?12:0);
+        return String(hour).padStart(2,'0')+':'+minutes+(seconds||'');
+      });
+  }
+  function updateSync(){
+    var target=document.getElementById('sync-status');if(!target)return;
+    var before=target.textContent;
+    if(!/Last synced:/i.test(before))return;
+    var after=to24Hour(before);
+    if(after!==before)target.textContent=after;
+    // Preserve the actual recorded sync instant; do not replace it with the current time.
+    try{
+      var saved=localStorage.getItem('ibkr_sync_time');
+      if(saved){var converted=to24Hour(saved);if(converted!==saved)localStorage.setItem('ibkr_sync_time',converted);}
+    }catch(e){console.warn('Could not update saved sync-time format',e);}
+  }
+  function install(){
+    var sync=document.getElementById('sync-status');
+    if(sync)new MutationObserver(updateSync).observe(sync,{childList:true,characterData:true,subtree:true});
+    var stats=document.getElementById('port-stats');
+    if(stats)new MutationObserver(scheduleHeader).observe(stats,{childList:true,subtree:true,characterData:true});
+    updateSync();scheduleHeader();
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install);
+  else install();
+})();
+
+
+var portfolioRenderingAllBase=false;
+var portfolioFinalBaseRender=renderPortfolio;
+renderPortfolio=function(){
+ if(portfolioSource==='ALL'&&!portfolioRenderingAllBase)return renderAllPortfolios();
+ return portfolioFinalBaseRender.apply(this,arguments);
+};
+// Unified cached account selection for every Portfolio source.
+var portfolioHsbcLoadPromise=null;
+function ensurePortfolioHsbcAccounts(){
+  if(hsbcPortfolio.loaded)return Promise.resolve(hsbcPortfolio);
+  if(portfolioHsbcLoadPromise)return portfolioHsbcLoadPromise;
+  portfolioHsbcLoadPromise=Promise.resolve(loadHsbcPortfolio()).catch(function(error){
+    console.error('HSBC account load failed',error);return hsbcPortfolio;
+  }).finally(function(){portfolioHsbcLoadPromise=null;portCombinedControls();});
+  return portfolioHsbcLoadPromise;
+}
+function refreshPortfolioSelection(){
+  if(portfolioSource==='ALL')return renderAllPortfolios();
+  if(portfolioSource==='HSBC'){
+    hsbcSelectedAccount=String(portCombinedAccount||'ALL');
+    if(hsbcPortfolio.loaded)return renderHsbcPortfolio();
+    var wrap=document.getElementById('port-table-wrap');if(wrap)wrap.innerHTML='<div class="loading">Loading HSBC accounts...</div>';
+    return ensurePortfolioHsbcAccounts().then(function(){
+      if(portfolioSource==='HSBC')renderHsbcPortfolio();
+    });
+  }
+  return renderPortfolio();
+}
+function setPortfolioAccount(value){
+  var account=String(value||'ALL');
+  var options=portfolioAccountOptions(portfolioSource);
+  portCombinedAccount=account==='ALL'||options.some(function(o){return o.account===account;})?account:'ALL';
+  hsbcSelectedAccount=portCombinedAccount;
+  return refreshPortfolioSelection();
+}
+setPortfolioSource=function(value){
+  var allowed=['IBKR','WEALTHSIMPLE','IBKR_WS','HSBC','ALL','HSBC_REVIEW'];
+  portfolioSource=allowed.indexOf(value)>=0?value:'IBKR';
+  portCombinedAccount='ALL';hsbcSelectedAccount='ALL';
+  var source=document.getElementById('portfolio-source');if(source)source.value=portfolioSource;
+  var label=document.getElementById('hsbc-snapshot-label');if(label)label.textContent='';
+  var sub=document.getElementById('port-subfilter');
+  if(sub){sub.disabled=portfolioSource==='HSBC'||portfolioSource==='HSBC_REVIEW';}
+  portCombinedControls();
+  if(portfolioSource==='HSBC_REVIEW'){
+    if(hsbcReview.loaded)return renderHsbcReviewQueue();
+    return loadHsbcReviewQueue();
+  }
+  return refreshPortfolioSelection();
+};
+
+// Add after your existing patches, inside the main <script>, before syncVersion();
+// Requires the accompanying Code.gs deployment for provider-supplied quote times.
+(function () {
+  'use strict';
+  if(window.priceFeedTimeUiInstalled)return;
+  window.priceFeedTimeUiInstalled=true;
+  var busy=false,lastResult=null,observer,scheduled=false;
+  var style=document.createElement('style');
+  style.textContent='.pf-quote-time{display:block;font-size:10px;line-height:1.4;color:#aaa;white-space:nowrap;font-weight:normal;margin-top:3px}.pf-feed-bar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:8px 0 12px;font-size:12px;color:#aaa}.pf-feed-bar .pf-error{color:#ff8a80}';
+  document.head.appendChild(style);
+
+  function instant(value){
+    if(value==null||value==='')return null;
+    var n=Number(value),date;
+    if(Number.isFinite(n)&&n>0)date=new Date(n<100000000000?n*1000:n);
+    else if(typeof value==='string'&&/T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value))date=new Date(value);
+    else return null;
+    return Number.isNaN(date.getTime())?null:date;
+  }
+  function timeText(value,zone){
+    var date=instant(value);if(!date)return '';
+    function format(tz){
+      var parts=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(date);
+      var p={};parts.forEach(function(v){p[v.type]=v.value;});
+      return p.year+'-'+p.month+'-'+p.day+' '+p.hour+':'+p.minute+':'+p.second+' '+tz;
+    }
+    try{return format(zone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');}
+    catch(e){return format('UTC');}
+  }
+  function quoteNote(q){
+    q=q||{};
+    // A NAV date is a calendar date, not a timestamp to convert across timezones.
+    if(typeof q.navDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(q.navDate))return 'NAV date: '+q.navDate;
+    var stamp=q.quoteAsOf||q.quoteTimestamp;
+    var text=timeText(stamp,q.quoteTimezone);
+    return text?'As of '+text:'Quote time unavailable';
+  }
+  function bar(){
+    var host=document.getElementById('page-portfolio');if(!host)return null;
+    var node=document.getElementById('price-feed-status');
+    if(!node){
+      node=document.createElement('div');node.id='price-feed-status';node.className='pf-feed-bar';
+      var button=document.createElement('button');button.className='btn btn-primary';button.id='pf-refresh-button';button.textContent='Refresh prices';button.onclick=function(){handlePriceRefresh();};
+      node.appendChild(button);var label=document.createElement('span');label.id='pf-refresh-text';node.appendChild(label);
+      var stats=document.getElementById('port-stats');host.insertBefore(node,stats&&stats.parentNode===host?stats:null);
+    }
+    return node;
+  }
+  function paintBar(){
+    if(!bar())return;
+    var button=document.getElementById('pf-refresh-button'),label=document.getElementById('pf-refresh-text');
+    button.disabled=busy;button.textContent=busy?'Refreshing...':'Refresh prices';
+    var text='Quote times appear beneath Last prices. Retrieval time is not quote time.';
+    if(lastResult){
+      if(lastResult.error)text='Price refresh failed: '+lastResult.error+' Previous prices retained.';
+      else text='Received '+lastResult.updated+' / '+lastResult.requested+' quotes at '+timeText(lastResult.receivedAt)+' (browser time).'+(lastResult.missing?' '+lastResult.missing+' unavailable; previous prices retained.':'');
+    }else{
+      try{var cache=JSON.parse(localStorage.getItem('finnhub_price_cache')||'{}');
+        if(cache.timestamp)text='Price cache saved: '+timeText(cache.timestamp)+' (not quote time).';
+      }catch(e){}
+    }
+    if(label.textContent!==text)label.textContent=text;
+    label.className=lastResult&&lastResult.error?'pf-error':'';
+  }
+  function annotate(){
+    scheduled=false;
+    var root=document.getElementById('port-table-wrap');if(!root)return;
+    // Disconnect while adding notes so our own changes cannot create an observer loop.
+    if(observer)observer.disconnect();
+    root.querySelectorAll('table').forEach(function(table){
+      var head=table.tHead&&table.tHead.rows[0];if(!head)return;
+      var headers=Array.from(head.cells).map(function(c){return c.textContent.trim().toLowerCase();});
+      var symbolColumn=headers.indexOf('symbol');
+      var priceColumn=headers.findIndex(function(h){return h==='last'||h.startsWith('last ')||h==='unit price';});
+      if(symbolColumn<0||priceColumn<0)return;
+      Array.from(table.tBodies).forEach(function(body){Array.from(body.rows).forEach(function(row){
+        if(row.classList.contains('total-row')||row.cells.length!==head.cells.length)return;
+        var symCell=row.cells[symbolColumn],cell=row.cells[priceColumn];if(!symCell||!cell)return;
+        var symbol=(symCell.firstChild&&symCell.firstChild.nodeType===3?symCell.firstChild.textContent:symCell.textContent).trim();
+        var q=(window.currentPrices||{})[symbol];if(!q||!Number.isFinite(Number(q.price))||Number(q.price)<=0)return;
+        var note=cell.querySelector('.pf-quote-time');if(!note){note=document.createElement('small');note.className='pf-quote-time';cell.appendChild(note);}
+        var text=quoteNote(q);if(note.textContent!==text)note.textContent=text;
+        note.title=(q.provider?'Provider: '+q.provider+'\n':'')+(q.retrievedAt?'Backend retrieved: '+timeText(q.retrievedAt)+'\n':'')+(q.receivedAt?'Browser received: '+timeText(q.receivedAt)+'\n':'')+'A refresh does not change the provider quote time.';
+      });});
+    });
+    if(observer)observer.observe(root,{childList:true,subtree:true});
+    paintBar();
+  }
+  function schedule(){if(!scheduled){scheduled=true;Promise.resolve().then(annotate);}}
+  function requests(){
+    var rows=[].concat(typeof allTrades!=='undefined'?allTrades:[],window.hsbcActiveTrades||[]);
+    if(typeof hsbcPortfolio!=='undefined')(hsbcPortfolio.accounts||[]).forEach(function(a){rows=rows.concat(a.trades||[]);});
+    var map=new Map();rows.forEach(function(row){var symbol=String(row.symbol||'').trim().toUpperCase();
+      if(!symbol||/^U\d{4,6}$/.test(symbol)||/^(CASH|FUND|FUNDS|INTEREST)$/.test(symbol))return;
+      if(!map.has(symbol))map.set(symbol,{symbol:symbol,currency:String(row.currency||'').toUpperCase()});
+    });return Array.from(map.values());
+  }
+  // Preserve valid old quotes on failures; never clear the cache before requesting prices.
+  updateAllPrices=async function(){
+    if(busy)return {ok:false,busy:true};
+    var url=localStorage.getItem('ibkr_gas_url')||(typeof GAS_URL!=='undefined'?GAS_URL:'');
+    var symbols=requests();
+    if(!url||!symbols.length){
+      lastResult={error:!url?'Configure the Google Script URL in Settings.':'No stock symbols are loaded.'};paintBar();return {ok:false};
+    }
+    busy=true;paintBar();
+    try{
+      var params=new URLSearchParams({action:'getPrices',symbols:JSON.stringify(symbols)});
+      var response=await fetch(url+(url.includes('?')?'&':'?')+params.toString(),{redirect:'follow',cache:'no-store'});
+      console.log("Fetching prices with params:", symbols);
+
+      if(!response.ok)throw new Error('HTTP '+response.status);
+      var payload=await response.json();
+      if(!payload||payload.success===false)throw new Error(payload&&payload.error||'Invalid price response');
+      var map=payload.prices||payload;if(Array.isArray(map)||typeof map!=='object')throw new Error('Invalid quote map');
+      var receivedAt=new Date().toISOString(),prices=Object.assign({},window.currentPrices||{}),count=0;
+      symbols.forEach(function(request){var q=map[request.symbol];
+        if(!q||q.price==null||!Number.isFinite(Number(q.price))||Number(q.price)<=0)return;
+        // New quote replaces old quote metadata as well as price; unknown time stays unknown.
+        prices[request.symbol]=Object.assign({},q,{price:Number(q.price),receivedAt:receivedAt});count++;
+      });
+      if(!count)throw new Error('No valid quotes were returned');
+      window.currentPrices=prices;
+      try{localStorage.setItem('finnhub_price_cache',JSON.stringify({timestamp:Date.now(),prices:prices}));}catch(e){console.warn('Quote cache could not be saved',e);}
+      lastResult={updated:count,requested:symbols.length,missing:symbols.length-count,receivedAt:receivedAt};
+      renderPortfolio();schedule();return {ok:true,updated:count,missing:symbols.length-count};
+    }catch(error){lastResult={error:String(error.message||error)};console.error('Price refresh failed',error);return {ok:false,error:lastResult.error};}
+    finally{busy=false;paintBar();}
+  };
+  handlePriceRefresh=async function(){return updateAllPrices();};
+  function install(){var root=document.getElementById('port-table-wrap');if(root){observer=new MutationObserver(schedule);observer.observe(root,{childList:true,subtree:true});}schedule();}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install);else install();
+})();
+
+(function () {
+  'use strict';
+  if(window.priceFeedDotsInstalled)return;
+  window.priceFeedDotsInstalled=true;
+  var style=document.createElement('style');
+  style.textContent=`
+    #port-table-wrap .pf-quote-time {
+      display:inline-block !important; width:8px; height:8px;
+      min-width:8px; margin:0 0 0 6px !important; padding:0;
+      border-radius:50%; vertical-align:middle;
+      font-size:0 !important; line-height:0 !important;
+      overflow:hidden; white-space:nowrap;
+      background:#ef5350; cursor:help;
+    }
+    #port-table-wrap .pf-quote-time.pf-time-known {background:#4caf50;}
+    #port-table-wrap .pf-quote-time:focus-visible {outline:2px solid #fff;outline-offset:3px;}
+  `;
+  document.head.appendChild(style);
+  var observer;
+  function update(){
+    var root=document.getElementById('port-table-wrap');if(!root)return;
+    if(observer)observer.disconnect();
+    root.querySelectorAll('.pf-quote-time').forEach(function(dot){
+      var text=dot.textContent.trim();
+      var known=/^(As of |NAV date:)/.test(text);
+      dot.classList.toggle('pf-time-known',known);
+      dot.setAttribute('tabindex','0');
+      dot.setAttribute('role','img');
+      dot.setAttribute('aria-label',text||'Quote time unavailable');
+      // Keep the text in the DOM for the original timestamp updater, but hide it visually.
+      // Remove any previous first-line time so repeated redraws cannot duplicate it.
+      var details=String(dot.title||'').split('\n').filter(function(line){
+        return line && !/^(As of |NAV date:|Quote time unavailable)/.test(line);
+      });
+      if (!dot.classList.contains('pf-after-hours')) {
+  dot.title = [text || 'Quote time unavailable']
+    .concat(details)
+    .join('\n');
+}
+    });
+    if(observer)observer.observe(root,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['title']});
+  }
+  function install(){
+    var root=document.getElementById('port-table-wrap');if(!root)return;
+    observer=new MutationObserver(update);update();
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install);else install();
+})();
+
+// Add after the price-feed timestamp and status-dot patches, before syncVersion();
+(function () {
+  'use strict';
+  if(window.priceFeedLegendInstalled)return;
+  window.priceFeedLegendInstalled=true;
+  var style=document.createElement('style');
+  style.textContent=`
+    #pf-dot-legend {display:inline-flex;align-items:center;flex-wrap:wrap;gap:14px;margin-left:6px;font-size:11px;color:#aaa;}
+    #pf-dot-legend .pf-legend-item {display:inline-flex;align-items:center;gap:5px;white-space:nowrap;}
+    #pf-dot-legend .pf-legend-dot {display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0;}
+    #pf-dot-legend .pf-legend-red {background:#ef5350;}
+    #pf-dot-legend .pf-legend-green {background:#4caf50;}
+  `;
+  document.head.appendChild(style);
+  function installLegend(){
+    var refresh=document.getElementById('pf-refresh-text');
+    if(!refresh||document.getElementById('pf-dot-legend'))return;
+    var legend=document.createElement('span');legend.id='pf-dot-legend';
+    legend.setAttribute('aria-label','Price timestamp legend');
+    legend.innerHTML=
+      '<span class="pf-legend-item"><span class="pf-legend-dot pf-legend-red" aria-hidden="true"></span>Quote time unavailable</span>'+
+      '<span class="pf-legend-item" title="Hover over a green dot beside a price to see its quote time. Green does not mean live or recent."><span class="pf-legend-dot pf-legend-green" aria-hidden="true"></span>Quote time available (hover)</span>';
+    refresh.insertAdjacentElement('afterend',legend);
+  }
+  function start(){
+    installLegend();
+    var host=document.getElementById('page-portfolio');
+    if(host)new MutationObserver(installLegend).observe(host,{childList:true,subtree:true});
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
+})();
+
+// Add AFTER the timestamp, status-dot and legend patches, before syncVersion();
+// Keep the earlier red/green-dot guard: if (!dot.classList.contains('pf-after-hours')) { dot.title = ...; }
+(function(){
+ 'use strict';
+ if(window.pfAfterHoursDotsInstalled)return;window.pfAfterHoursDotsInstalled=true;
+ var css=document.createElement('style');
+ css.textContent=`
+ #port-table-wrap .pf-quote-time.pf-after-hours{background:#1565c0 !important;}
+ #pf-dot-legend .pf-legend-blue{background:#1565c0;}
+ #port-table-wrap .pf-value-rise{color:#4caf50 !important;}
+ #port-table-wrap .pf-value-fall{color:#ef5350 !important;}
+ #port-table-wrap .pf-value-flat{color:#e0e0e0 !important;}
+ #pf-after-hours-tooltip{position:fixed;z-index:2000;display:none;pointer-events:none;
+   max-width:calc(100vw - 24px);box-sizing:border-box;background:#111a2c;color:#e0e0e0;
+   border:1px solid #506078;border-radius:6px;padding:10px 12px;font:12px/1.65 Arial,sans-serif;
+   box-shadow:0 4px 16px #0007;white-space:normal;}
+ #pf-after-hours-tooltip .pf-rise{color:#4caf50;}
+ #pf-after-hours-tooltip .pf-fall{color:#ef5350;}
+ #pf-after-hours-tooltip .pf-muted{color:#aeb8cc;font-size:11px;}
+ `;document.head.appendChild(css);
+ var tip=document.createElement('div');tip.id='pf-after-hours-tooltip';tip.setAttribute('role','tooltip');
+ document.body.appendChild(tip);var active=null;
+ function escapeHtml(value){return String(value==null?'':value).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+ function dateOf(value){
+  if(value==null||value==='')return null;
+  var n=Number(value),d=Number.isFinite(n)&&n>0?new Date(n<100000000000?n*1000:n):new Date(value);
+  return Number.isNaN(d.getTime())?null:d;
+ }
+ function format(value,zone){
+  var d=dateOf(value);if(!d)return '';
+  try{var parts=new Intl.DateTimeFormat('en-CA',{timeZone:zone||'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(d),p={};
+   parts.forEach(function(x){p[x.type]=x.value;});return p.year+'-'+p.month+'-'+p.day+' '+p.hour+':'+p.minute+':'+p.second+' '+(zone||'America/New_York');
+  }catch(e){return d.toISOString();}
+ }
+ function amount(n,signed){return (signed&&n>0?'+':'')+n.toLocaleString('en-CA',{minimumFractionDigits:2,maximumFractionDigits:2});}
+ function tooltipHtml(q,a){
+  var regular=Number(q.price),after=Number(a.price),change=Number.isFinite(regular)&&regular>0?after-regular:null;
+  var changes=change===null?'':' <span class="'+(change>0?'pf-rise':change<0?'pf-fall':'')+'">'+amount(change,true)+' ('+amount(change/regular*100,true)+'%)</span>';
+  var regularTime=format(q.quoteAsOf||q.quoteTimestamp,q.quoteTimezone);
+  return '<div>After-hours: '+amount(after,false)+' USD'+changes+'</div>'+
+   '<div>[as of '+escapeHtml(format(a.asOf,a.timezone))+']</div>'+
+   '<div>'+(regularTime?'Regular price as of: '+escapeHtml(regularTime):'Regular price time unavailable')+'</div>'+
+   '<div class="pf-muted">Changes vs regular-session price'+(Number.isFinite(regular)&&regular>0?' ('+amount(regular,false)+' USD)':'')+'</div>'+
+   '<div class="pf-muted">Price type: '+escapeHtml(a.kind||'provider quote')+'</div>'+
+   '<div class="pf-muted">Provider: '+escapeHtml(a.provider||'Yahoo Finance')+'</div>'+
+   (a.kind==='1-minute candle close'?'<div class="pf-muted">Timestamp identifies the minute bar, not an individual trade.</div>':'');
+ }
+ function hide(){tip.style.display='none';if(active)active.removeAttribute('aria-describedby');active=null;}
+ function show(dot){
+  var q=(window.currentPrices||{})[dot.dataset.pfSymbol]||{},a=q.afterHours;
+  if(!a||!dot.classList.contains('pf-after-hours'))return;
+  active=dot;tip.innerHTML=tooltipHtml(q,a);tip.style.display='block';dot.setAttribute('aria-describedby',tip.id);
+  var rect=dot.getBoundingClientRect(),box=tip.getBoundingClientRect();
+  tip.style.left=Math.max(12,Math.min(rect.left,window.innerWidth-box.width-12))+'px';
+  var below=rect.bottom+8;tip.style.top=Math.max(8,below+box.height>window.innerHeight-8?rect.top-box.height-8:below)+'px';
+ }
+ function numberFromCell(cell){
+  var text=cell.textContent.trim().replace(/[,$£€¥]/g,'').replace(/\u2212/g,'-').replace(/%$/,'').trim();
+  return text===''?NaN:Number(text);
+ }
+ function colorCell(cell){
+  var value=numberFromCell(cell);
+  cell.classList.toggle('pf-value-rise',Number.isFinite(value)&&value>0);
+  cell.classList.toggle('pf-value-fall',Number.isFinite(value)&&value<0);
+  cell.classList.toggle('pf-value-flat',Number.isFinite(value)&&value===0);
+ }
+ function update(){
+  var root=document.getElementById('port-table-wrap');if(!root)return;
+  root.querySelectorAll('table').forEach(function(table){
+   var head=table.tHead&&table.tHead.rows[0];if(!head)return;
+   var columns=Array.from(head.cells).map(function(c){return c.textContent.trim().toLowerCase().replace(/\s+/g,' ');});
+   var symbolIndex=columns.indexOf('symbol'),priceIndex=columns.findIndex(function(x){return x==='last'||x.startsWith('last ')||x==='unit price';});
+   var changeColumns=columns.map(function(x,i){return /^(changes?|changes?\s*%)$/.test(x)?i:-1;}).filter(function(i){return i>=0;});
+   Array.from(table.tBodies).forEach(function(body){Array.from(body.rows).forEach(function(row){
+    if(row.cells.length!==head.cells.length)return;
+    changeColumns.forEach(function(i){colorCell(row.cells[i]);});
+    if(symbolIndex<0||priceIndex<0)return;
+    var symbolCell=row.cells[symbolIndex],priceCell=row.cells[priceIndex];if(!symbolCell||!priceCell)return;
+    var symbol=(symbolCell.firstChild&&symbolCell.firstChild.nodeType===3?symbolCell.firstChild.textContent:symbolCell.textContent).trim();
+    var q=(window.currentPrices||{})[symbol]||{},a=q.afterHours,dot=priceCell.querySelector('.pf-quote-time');if(!dot)return;
+    var valid=!!(a&&Number.isFinite(Number(a.price))&&Number(a.price)>0&&a.asOf&&format(a.asOf,a.timezone));
+    dot.classList.toggle('pf-after-hours',valid);dot.dataset.pfSymbol=symbol;
+    // Custom tooltip is required for colored changes; suppress the native title for blue dots.
+    if(valid&&dot.title)dot.title='';
+   });});
+  });
+  var legend=document.getElementById('pf-dot-legend');
+  if(legend&&!document.getElementById('pf-after-hours-legend')){
+   var item=document.createElement('span');item.id='pf-after-hours-legend';item.className='pf-legend-item';
+   item.innerHTML='<span class="pf-legend-dot pf-legend-blue" aria-hidden="true"></span>After-hours price available (hover)';legend.appendChild(item);
+  }
+  if(active){if(active.isConnected&&active.classList.contains('pf-after-hours'))show(active);else hide();}
+ }
+ var pending=false;
+ function schedule(){if(pending)return;pending=true;Promise.resolve().then(function(){pending=false;update();});}
+ document.addEventListener('mouseover',function(e){var dot=e.target.closest&&e.target.closest('.pf-quote-time.pf-after-hours');if(dot)show(dot);});
+ document.addEventListener('mouseout',function(e){if(active&&e.target===active)hide();});
+ document.addEventListener('focusin',function(e){if(e.target.matches('.pf-quote-time.pf-after-hours'))show(e.target);});
+ document.addEventListener('focusout',function(e){if(e.target===active)hide();});
+ document.addEventListener('keydown',function(e){if(e.key==='Escape')hide();});
+ window.addEventListener('scroll',hide,true);window.addEventListener('resize',hide);
+ function install(){var host=document.getElementById('page-portfolio');if(!host)return;new MutationObserver(schedule).observe(host,{childList:true,subtree:true,characterData:true});schedule();}
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install);else install();
+})();
+
+// Add AFTER the after-hours tooltip patch, before syncVersion();
+(function(){
+ 'use strict';
+ if(window.pfBoldPricesInstalled)return;window.pfBoldPricesInstalled=true;
+ var style=document.createElement('style');
+ style.textContent='#port-table-wrap td.pf-bold-last{font-weight:700 !important;} #pf-after-hours-tooltip .pf-bold-after-price{font-weight:700;}';
+ document.head.appendChild(style);
+ function update(){
+  var root=document.getElementById('port-table-wrap');
+  if(root)root.querySelectorAll('table').forEach(function(table){
+   var head=table.tHead&&table.tHead.rows[0];if(!head)return;
+   var index=Array.from(head.cells).findIndex(function(cell){return cell.textContent.trim().toLowerCase()==='last';});
+   if(index<0)return;
+   Array.from(table.tBodies).forEach(function(body){Array.from(body.rows).forEach(function(row){
+    if(row.cells.length===head.cells.length&&!row.classList.contains('total-row'))row.cells[index].classList.add('pf-bold-last');
+   });});
+  });
+  var tooltip=document.getElementById('pf-after-hours-tooltip');
+  var first=tooltip&&tooltip.firstElementChild;
+  if(!first||first.querySelector('.pf-bold-after-price'))return;
+  // Wrap only the after-hours number/currency, not its label or change figures.
+  var node=first.firstChild;
+  if(!node||node.nodeType!==3)return;
+  var text=node.textContent,match=/^(After-hours:\s*)([\d,]+(?:\.\d+)?\s+USD)(\s*)$/.exec(text);
+  if(!match)return;
+  var bold=document.createElement('strong');bold.className='pf-bold-after-price';bold.textContent=match[2];
+  node.replaceWith(document.createTextNode(match[1]),bold,document.createTextNode(match[3]));
+ }
+ var pending=false;
+ function schedule(){if(pending)return;pending=true;Promise.resolve().then(function(){pending=false;update();});}
+ function install(){
+  var root=document.getElementById('port-table-wrap');if(root)new MutationObserver(schedule).observe(root,{childList:true,subtree:true,characterData:true});
+  var tooltip=document.getElementById('pf-after-hours-tooltip');if(tooltip)new MutationObserver(schedule).observe(tooltip,{childList:true,subtree:true,characterData:true});
+  schedule();
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install);else install();
+})();
+
+// ---------------------------------------------------------------------------
+// Source checkboxes: All, IBKR, WS, HSBC, HSBC staged.
+// All and HSBC staged are exclusive; IBKR/WS/HSBC may be combined.
+// ---------------------------------------------------------------------------
+(function () {
+  'use strict';
+  if (window.pfSourceCheckboxInstalled) return;
+  window.pfSourceCheckboxInstalled = true;
+
+  function boxes() {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('#portfolio-source-checkboxes input[data-port-source]')
+    );
+  }
+
+  function applySourceSelection(changed) {
+    var selected = boxes()
+      .filter(function (box) { return box.checked; })
+      .map(function (box) { return box.dataset.portSource; });
+
+    if (changed === 'ALL') {
+      selected = selected.indexOf('ALL') >= 0 ? ['ALL'] : [];
+    } else if (changed === 'HSBC_REVIEW') {
+      selected = selected.indexOf('HSBC_REVIEW') >= 0 ? ['HSBC_REVIEW'] : [];
+    } else if (changed === 'HSBC') {
+      // HSBC is exclusive: ticking it clears IBKR, WS and IBKR + WS.
+      // Unticking it returns to the default IBKR + WS view.
+      selected = selected.indexOf('HSBC') >= 0 ? ['HSBC'] : ['IBKR', 'WEALTHSIMPLE'];
+    } else if (changed === 'IBKR_WS') {
+      // One click selects (or clears) both IBKR and Wealthsimple.
+      selected = selected.indexOf('IBKR_WS') >= 0 ? ['IBKR', 'WEALTHSIMPLE'] : [];
+    } else {
+      selected = selected.filter(function (value) {
+        return value !== 'ALL' && value !== 'HSBC_REVIEW' && value !== 'IBKR_WS';
+      });
+    }
+
+    if (!selected.length) selected = ['ALL'];
+
+    var hasIbkr = selected.indexOf('IBKR') >= 0;
+    var hasWs = selected.indexOf('WEALTHSIMPLE') >= 0;
+
+    boxes().forEach(function (box) {
+      var key = box.dataset.portSource;
+      box.checked = key === 'IBKR_WS'
+        ? (hasIbkr && hasWs && selected.indexOf('HSBC') < 0)
+        : selected.indexOf(key) >= 0;
+    });
+
+    var value;
+    if (selected.length === 1) {
+      value = selected[0];
+    } else if (selected.length === 2 && hasIbkr && hasWs) {
+      value = 'IBKR_WS';
+    } else {
+      value = 'ALL';
+    }
+
+    setPortfolioSource(value);
+  }
+
+  function install() {
+    var host = document.getElementById('portfolio-source-checkboxes');
+    if (!host || host.dataset.pfSourceBound) return;
+    host.dataset.pfSourceBound = '1';
+    host.addEventListener('change', function (event) {
+      var box = event.target.closest('input[data-port-source]');
+      if (box) applySourceSelection(box.dataset.portSource);
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', install);
+  } else {
+    install();
+  }
+})();
+
+
 syncVersion();
 </script>
 </body>

@@ -2,6 +2,61 @@
 (function () {
   'use strict';
   let input=null,root=null,records=new Map(),writeToken='',year='',issues=[],editor=null;
+
+  /* Shared investment-year connection. */
+window.craReadinessHeader={
+  state(){
+    return {
+      year:String(year||''),
+      editing:!!editor,
+      busy:!!(
+        root?.__ncBulkBusy ||
+        root?.querySelector(
+          'form[data-tr-save] button:disabled'
+        )
+      )
+    };
+  },
+
+  changeYear(value){
+    const next=String(value);
+
+    if(!/^\d{4}$/.test(next)){
+      throw Error('Invalid readiness tax year.');
+    }
+
+    if(next===String(year))return true;
+
+    const state=this.state();
+
+    if(state.busy){
+      throw Error(
+        'Wait for the readiness save or bulk action to finish '+
+        'before changing the Investment Worksheets year.'
+      );
+    }
+
+    if(editor){
+      throw Error(
+        'Save or cancel the open Tax Return Readiness editor '+
+        'before changing the Investment Worksheets year.'
+      );
+    }
+
+    year=next;
+
+    if(root){
+      root.__ncBulkSelection?.clear();
+    }
+
+    if(root&&input){
+      render();
+    }
+
+    return true;
+  }
+};
+
   const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const text=v=>String(v??'').trim();
   const date=v=>{const d=new Date(v);return Number.isFinite(d.getTime())?d.toISOString().slice(0,10):'';};
@@ -255,11 +310,22 @@
   }
   function ncOriginalRender(){
     if(!root)return;issues=buildIssues();
-    const years=[...new Set([...input.trades,...input.dividends].map(yearOf).filter(Boolean).concat(String(new Date().getFullYear())))].sort().reverse();
+    const years=[
+  ...new Set(
+    [...input.trades,...input.dividends]
+      .map(yearOf)
+      .filter(Boolean)
+      .concat(
+        String(new Date().getFullYear()),
+        String(year)
+      )
+      .filter(value=>/^\d{4}$/.test(value))
+  )
+].sort((a,b)=>Number(b)-Number(a));
     const groups=[['account','Account setup'],['coverage','Statement coverage'],['dividend','Dividend reconciliation'],['classification','Withholding expectations'],['acb','Within-source ACB candidates'],['ibkr_slip','IBKR annual document checklist'],['adjustment','Adjustments'],['opening','Residency opening evidence'],['reconciliation','Statement/slip comparisons'],['calculation','Calculation availability']];
     const accountRows=accounts().map((a,i)=>{const resolved=resolveAccountSettings(a.source,a.account),p=resolved.payload;return `<tr><td>${E(a.source)}</td><td>${E(a.account)}</td><td>${E(p.owner||'Not confirmed')}<small style="display:block">${E(resolved.scope==='INHERITED'?'Shared confirmation from '+resolved.fromYear:resolved.scope==='YEAR_OVERRIDE'?'Saved for selected year':resolved.conflict?'Conflicting yearly confirmations — confirm this year':'Confirmation required')}</small></td><td>${E(p.registration||'UNCONFIRMED')}</td><td><button data-tr-account="${i}" type="button">Edit</button> <button data-tr-coverage="${i}" type="button">${isIBKR(a.source)?'Coverage (optional)':'Coverage'}</button></td></tr>`;}).join('');
     const stateStatus=input.stateError?'Review state unavailable: '+input.stateError:input.stateAvailable?'Google Sheets review state loaded.':'Backend readiness extension not detected: review workspace is read-only.';
-    root.innerHTML=`<h2>Tax Return Readiness</h2><p>Review workspace only. No change to imported transactions, ACB pools, withholding, registration treatment or tax calculations. Saved decisions document review; they do not repair source amounts or certify a return as filing-ready.</p>
+    root.innerHTML=`<h2>Tax Return Readiness — ${E(year)}</h2><p>Review workspace only. No change to imported transactions, ACB pools, withholding, registration treatment or tax calculations. Saved decisions document review; they do not repair source amounts or certify a return as filing-ready.</p>
       <div class="tr-controls"><label>Tax year<select data-tr-year>${years.map(y=>`<option ${y===year?'selected':''}>${y}</option>`).join('')}</select></label><button data-tr-action="reload" type="button">Reload review state</button><button data-tr-action="csv" type="button">Export checklist CSV</button><button data-tr-action="package" type="button">Export review package JSON</button></div>
       <details><summary>Google Sheets save authorization</summary><p>${E(stateStatus)} ${input.tokenConfigured?'Write-token setting detected.':'Write token is not configured on the backend.'}</p><label>Readiness write token <input type="password" autocomplete="off" data-tr-token placeholder="Enter private write token; kept in memory only"></label><button type="button" data-tr-action="forget">Forget token</button><p>Use only on your trusted tax page. Token is never included in exports. Saves affect only the dedicated readiness sheets. Do not put the token in GitHub.</p></details>
       <div class="tr-scroll"><table><thead><tr><th>Check</th><th>Detected items</th><th>Open / action required</th></tr></thead><tbody>${groups.map(([type,label])=>{const rows=issues.filter(i=>i.type===type);const open=rows.filter(i=>['account','coverage','reconciliation','calculation'].includes(i.type)||!['RESOLVED','NOT_APPLICABLE','EVIDENCE_REVIEWED'].includes(records.get(i.key)?.payload.status)).length;return `<tr><td>${E(label)}</td><td>${rows.length}</td><td>${open}</td></tr>`;}).join('')}</tbody></table></div>
@@ -284,7 +350,18 @@
     year=year||String(new Date().getFullYear());setState(data.state);editor=null;
     if(!root){root=document.createElement('section');root.id='tax-readiness';root.className='card';document.querySelector('main').appendChild(root);}
     root.oninput=e=>{if(e.target.matches('[data-tr-token]'))writeToken=e.target.value;};
-    root.onchange=e=>{if(e.target.matches('[data-tr-year]')){year=e.target.value;editor=null;render();}};
+    root.onchange=e=>{
+  if(!e.target.matches('[data-tr-year]'))return;
+
+  const control=e.target;
+
+  try{
+    window.craReadinessHeader.changeYear(control.value);
+  }catch(error){
+    control.value=String(year);
+    alert(error.message);
+  }
+};
     root.onclick=async e=>{
       const b=e.target.closest('button');if(!b)return;
       try{

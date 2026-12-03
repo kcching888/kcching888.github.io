@@ -1,0 +1,40 @@
+
+:root{--cra-toolbar-height:90px;}
+#cra-workspace-header{
+ position:fixed;inset:0 0 auto 0;z-index:2000;
+ display:flex;align-items:center;flex-wrap:wrap;gap:10px 20px;
+ box-sizing:border-box;padding:12px 18px;
+ background:#162338;color:#e5edf5;border-bottom:1px solid #64768f;
+ box-shadow:0 3px 12px #0005;
+}
+#cra-workspace-header h1{margin:0;font-size:1.3rem;line-height:1.3;color:inherit;}
+#cra-workspace-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:10px;}
+.cra-workspace-choice{display:flex;align-items:center;gap:8px;padding:5px;
+ border:1px solid #64768f;border-radius:6px;background:#1e2b3f;}
+.cra-workspace-choice.is-active{border-color:#75d4a2;background:#165532;}
+#cra-workspace-header button{background:transparent;border:0;color:inherit;
+ padding:6px;cursor:pointer;font:inherit;}
+#cra-workspace-header label{display:flex;align-items:center;gap:5px;margin:0;font-size:.85rem;}
+#cra-workspace-header select{background:#101b2c;color:#fff;border:1px solid #8290a8;
+ border-radius:4px;padding:6px;font:inherit;max-width:160px;}
+#cra-workspace-navigation{display:flex;gap:8px;margin-left:auto;}
+#cra-workspace-navigation a{color:#e5edf5;text-decoration:none;padding:7px 11px;
+ border:1px solid #64768f;border-radius:5px;background:#253449;}
+#cra-workspace-navigation a.active{background:#165532;border-color:#75d4a2;}
+#cra-workspace-status{flex-basis:100%;font-size:.8rem;color:#c5d1e3;}
+#cra-workspace-spacer{height:var(--cra-toolbar-height);}
+.cra-year-internal{display:none!important;}
+main>[data-cra-hidden="true"]{display:none!important;}
+html{scroll-padding-top:calc(var(--cra-toolbar-height) + 12px);}
+#cra-workspace-header :focus-visible{outline:3px solid #91d3ff;outline-offset:2px;}
+@media(max-width:700px){
+ #cra-workspace-header{padding:8px 10px;gap:8px;}
+ #cra-workspace-header h1{font-size:1.1rem;}
+ #cra-workspace-tabs{gap:6px;}
+ .cra-workspace-choice{flex-wrap:wrap;gap:3px;}
+}
+@media print{
+ #cra-workspace-header{position:static;box-shadow:none;background:white;color:black;}
+ #cra-workspace-navigation{display:none;}
+ #cra-workspace-spacer{display:none;}
+}
