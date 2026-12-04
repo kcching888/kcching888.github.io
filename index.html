@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.19">
+    <meta name="version" content="5.7.20">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -858,6 +858,7 @@
             <button class="tab-modal-btn" onclick="switchUploadTab('trades')">Trades CSV</button>
             <button class="tab-modal-btn" onclick="switchUploadTab('divs')">Dividends CSV</button>
             <button class="tab-modal-btn" onclick="switchUploadTab('hkpdf')">HSBC HK PDF</button>
+            <button class="tab-modal-btn" onclick="switchUploadTab('ws')">Wealthsimple</button>
         </div>
         
         <div id="up-ibkr">
@@ -898,11 +899,11 @@
         </div>
         
 
-<div id="ws-upload-panel" style="margin-top:16px;padding-top:12px;border-top:1px solid #334155;">
+<div id="ws-upload-panel" style="display:none;">
 <h4>Wealthsimple Activities CSV</h4>
-<p style="font-size:.8em;color:#aaa;margin:8px 0;">Preview then confirm. CAD activities only. TRANSFER_TF source: IBKR. Performance remains unavailable pending transfer reconciliation.</p>
-<input id="up-ws-file" type="file" accept=".csv,text/csv" onchange="wsReset()">
-<button id="ws-preview-btn" type="button" class="btn btn-primary" onclick="wsPreviewUpload()">Preview Wealthsimple import</button>
+<p style="font-size:.8em;color:#aaa;margin:8px 0;">Choose a Wealthsimple activities CSV. It is previewed automatically (nothing saved), then click Confirm import. CAD activities only. TRANSFER_TF source: IBKR.</p>
+<input id="up-ws-file" type="file" accept=".csv,text/csv" onchange="wsFileChosen()">
+<button id="ws-clear-btn" type="button" class="btn btn-secondary" onclick="wsClearFile()">Clear file</button>
 <button id="ws-commit-btn" type="button" class="btn btn-success" onclick="wsCommitUpload()" disabled>Confirm import</button>
 <div id="ws-status" role="status" aria-live="polite" style="margin:10px 0;font-size:.82em;"></div>
 <div id="ws-tabs" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
@@ -1643,6 +1644,7 @@ function attachFilterListeners() {
         if($('up-trades-file')) $('up-trades-file').value='';
         if($('up-divs-file')) $('up-divs-file').value='';
         $('up-preview').textContent='';
+        if(typeof wsClearFile==='function') wsClearFile();
         openModal('modal-upload');
     }
 
@@ -1652,8 +1654,13 @@ function attachFilterListeners() {
             var el = $('up-'+t);
             if(el) el.style.display = t===tab?'block':'none';
         });
+        var wsPanel = $('ws-upload-panel');
+        if(wsPanel) wsPanel.style.display = tab==='ws'?'block':'none';
+        if(tab!=='ws' && typeof wsClearFile==='function' && !wsState.busy) wsClearFile();
+        var importBtn = $('import-btn');
+        if(importBtn) importBtn.style.display = tab==='ws'?'none':'';
         document.querySelectorAll('.tab-modal-btn').forEach(function(btn, i){
-            var labels = ['ibkr','trades','divs','hkpdf'];
+            var labels = ['ibkr','trades','divs','hkpdf','ws'];
             btn.classList.toggle('active', labels[i]===tab);
         });
     }
@@ -7276,7 +7283,14 @@ function renderTransfersTable() {
                '<th class="text-right">Amount</th><th class="text-right">CAD Amt</th>' +
                '</tr></thead><tbody>';
 
-    filteredTransfers.forEach(t => {
+    const sortedTransfers = filteredTransfers.slice().sort((a, b) => {
+    const da = new Date(a.date).getTime() || 0;
+    const db = new Date(b.date).getTime() || 0;
+    if (db !== da) return db - da;
+    return String(b.time || b.importTimestamp || '').localeCompare(String(a.time || a.importTimestamp || ''));
+});
+
+sortedTransfers.forEach(t => {
         html += `<tr>
             <td>${esc(formatActivityDateTime(t))}</td>
             <td>${esc(t.account)}</td>
@@ -7770,8 +7784,6 @@ var totalFundGain = fundGains.reduce((s, r) => s + num(r.gainCAD, r.gain, 0), 0)
 
     
 async function processUpload() {
-  var wsFile = document.getElementById('up-ws-file');
-  if (wsFile && wsFile.files.length) { alert('Use the Wealthsimple Preview and Confirm import buttons.'); return; }
 
     const btn = $('import-btn');
     if (btn) {
@@ -8890,9 +8902,18 @@ function wsReset() {
   document.getElementById('ws-commit-btn').disabled=true;
   ['ws-tabs','ws-content','ws-status'].forEach(function(id){document.getElementById(id).textContent='';});
 }
+function wsClearFile() {
+  var f=document.getElementById('up-ws-file');if(f)f.value='';
+  wsReset();
+}
+function wsFileChosen() {
+  wsReset();
+  var f=document.getElementById('up-ws-file');
+  if(f&&f.files&&f.files.length)wsPreviewUpload();
+}
 function wsBusy(value) {
   wsState.busy=value;
-  ['up-ws-file','ws-preview-btn'].forEach(function(id){document.getElementById(id).disabled=value;});
+  ['up-ws-file','ws-clear-btn'].forEach(function(id){document.getElementById(id).disabled=value;});
   var p=wsState.preview;
   document.getElementById('ws-commit-btn').disabled=value || !p || !p.eligible || !p.addedCount;
 }
@@ -8955,11 +8976,13 @@ async function wsCommitUpload(){
     var result=await wsApi('importWealthsimpleCsv',{csvString:wsState.csv,previewHash:p.previewHash,confirmed:true});
     written=true;
     wsState.preview=null;wsState.csv='';
+    (document.getElementById('up-ws-file')||{}).value='';
     document.getElementById('ws-status').textContent='Import confirmed: '+result.addedCount+' added, '+result.duplicateCount+' duplicates skipped. Reloading Sheets…';
     await syncData();
     document.getElementById('ws-status').textContent='Import confirmed. Added '+result.addedCount+'. Check the connection status to verify the Sheets reload succeeded. Re-preview before another import.';
   }catch(err){
     wsState.preview=null;wsState.csv='';
+    (document.getElementById('up-ws-file')||{}).value='';
     document.getElementById('ws-status').textContent=(written?'Import succeeded, but refresh failed. ':'Import outcome uncertain; some rows may have been written. ')+err.message+' Reload Sheets and run a fresh preview before any retry. No automatic retry was made.';
   }finally{wsBusy(false);}
 }
@@ -9155,8 +9178,6 @@ function portUpdateStickyTop_(){
   document.documentElement.style.setProperty('--port-sticky-top',(chrome?chrome.offsetHeight:0)+'px');
 }
 window.addEventListener('resize',portUpdateStickyTop_);
-// Moves each account's TOTAL / Unused Cash / Account Total rows into the combined stock table
-// so every value sits under the same column heading, and the heading can stay frozen.
 function portMoveAccountTotals_(root,container){
   var table=container.querySelector('table.port-combined-table');
   if(!table||!table.tHead||!table.tHead.rows[0])return;
@@ -9948,11 +9969,8 @@ setPortfolioSource=function(value){
     } else if (changed === 'HSBC_REVIEW') {
       selected = selected.indexOf('HSBC_REVIEW') >= 0 ? ['HSBC_REVIEW'] : [];
     } else if (changed === 'HSBC') {
-      // HSBC is exclusive: ticking it clears IBKR, WS and IBKR + WS.
-      // Unticking it returns to the default IBKR + WS view.
       selected = selected.indexOf('HSBC') >= 0 ? ['HSBC'] : ['IBKR', 'WEALTHSIMPLE'];
     } else if (changed === 'IBKR_WS') {
-      // One click selects (or clears) both IBKR and Wealthsimple.
       selected = selected.indexOf('IBKR_WS') >= 0 ? ['IBKR', 'WEALTHSIMPLE'] : [];
     } else {
       selected = selected.filter(function (value) {
