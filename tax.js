@@ -3,7 +3,9 @@
    CRA Tax Reporting — Annual Realized Capital Gains 
    ========================================================= */
 
-const GAS_URL = localStorage.getItem('ibkr_gas_url');
+function getGasUrl() {
+  return String(localStorage.getItem('ibkr_gas_url') || '').trim();
+}
 
 // Confirmed by you as your Canadian tax-residency date.
 const TAX_RESIDENCY_DATE = '2021-12-05';
@@ -17,18 +19,36 @@ let taxData = {
   hsbcDividends: []
 };
 
+const tableSort = {
+  key: 'date',
+  dir: 'asc'
+};
+
 const els = {
   year: document.getElementById('f-cra-year'),
   source: document.getElementById('f-cra-source'),
   account: document.getElementById('f-cra-account'),
+  action: document.getElementById('f-cra-action'),
+  search: document.getElementById('f-cra-search'),
   status: document.getElementById('cra-status'),
   tbody: document.querySelector('#cra-gains-table tbody'),
+  tfoot: document.getElementById('cra-gains-tfoot'),
   proceeds: document.getElementById('sum-proceeds'),
+  proceedsSub: document.getElementById('sum-proceeds-sub'),
   acb: document.getElementById('sum-acb'),
+  acbSub: document.getElementById('sum-acb-sub'),
   gain: document.getElementById('sum-gain'),
+  gainSub: document.getElementById('sum-gain-sub'),
   taxable: document.getElementById('sum-taxable'),
+  taxableSub: document.getElementById('sum-taxable-sub'),
   refresh: document.getElementById('btn-cra-refresh'),
-  export: document.getElementById('btn-cra-export')
+  export: document.getElementById('btn-cra-export'),
+  clear: document.getElementById('btn-cra-clear'),
+  copyTotals: document.getElementById('btn-cra-copy-totals'),
+  gasConfig: document.getElementById('cra-gas-config'),
+  gasBadge: document.getElementById('cra-gas-badge'),
+  gasUrlInput: document.getElementById('f-cra-gas-url'),
+  saveGasBtn: document.getElementById('btn-cra-save-gas')
 };
 
 /* ---------------- Utilities ---------------- */
@@ -201,20 +221,36 @@ function getFeesCad(t) {
 
 /* ---------------- Data loading ---------------- */
 
+function syncGasUi() {
+  const url = getGasUrl();
+  if (els.gasUrlInput && els.gasUrlInput.value !== url) {
+    els.gasUrlInput.value = url;
+  }
+  if (els.gasBadge) {
+    els.gasBadge.textContent = url ? 'Connected' : 'URL needed';
+    els.gasBadge.className = 'cra-pill ' + (url ? 'cra-pill-ok' : 'cra-pill-warn');
+  }
+  if (els.gasConfig && !url) {
+    els.gasConfig.open = true;
+  }
+}
+
 async function loadTaxData() {
-  if (!GAS_URL) {
-    setStatus('Configure the Google Sheets Web App URL first.', true);
+  syncGasUi();
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    setStatus('Configure the Google Sheets Web App URL above to load tax transactions.', true);
     return;
   }
 
   setStatus('Loading investment data…');
 
-  const url = `${GAS_URL}?action=getAll&t=${Date.now()}`;
+  const url = `${gasUrl}?action=getAll&t=${Date.now()}`;
   const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} loading investment data.`);
+  }
   const json = await res.json();
-
-  console.log('GAS getAll response keys:', Object.keys(json));
-  console.log('GAS getAll response:', json);
 
   const data = json.data || json;
 
@@ -222,34 +258,34 @@ async function loadTaxData() {
     ? data.stockTaxRules : [];
 
   // Keep the response arrays separate for now.
-// getAll may already include HSBC records in dividends.
-taxData.dividends = Array.isArray(data.dividends)
-  ? data.dividends
-  : [];
+  // getAll may already include HSBC records in dividends.
+  taxData.dividends = Array.isArray(data.dividends)
+    ? data.dividends
+    : [];
 
-if (
-  typeof window.loadForeignDividendWorksheet ===
-  'function'
-) {
-  window.loadForeignDividendWorksheet(
-    taxData.dividends,
-    Array.isArray(data.stockTaxRules)
-      ? data.stockTaxRules
-      : []
-  );
-} else {
-  console.warn(
-    'Foreign dividend worksheet unavailable: ' +
-    'loadForeignDividendWorksheet is not defined. ' +
-    'Check tax-dividends.js load order and console errors.'
-  );
-}
+  if (
+    typeof window.loadForeignDividendWorksheet ===
+    'function'
+  ) {
+    window.loadForeignDividendWorksheet(
+      taxData.dividends,
+      Array.isArray(data.stockTaxRules)
+        ? data.stockTaxRules
+        : []
+    );
+  } else {
+    console.warn(
+      'Foreign dividend worksheet unavailable: ' +
+      'loadForeignDividendWorksheet is not defined. ' +
+      'Check tax-dividends.js load order and console errors.'
+    );
+  }
 
-taxData.hsbcDividends = Array.isArray(data.hsbcDividends)
-  ? data.hsbcDividends
-  : [];
+  taxData.hsbcDividends = Array.isArray(data.hsbcDividends)
+    ? data.hsbcDividends
+    : [];
 
-logDividendSchema(); 
+  if (window.TAX_DEBUG) logDividendSchema();
 
   taxData.allTrades = normalizeTrades(
     data.allTrades ||
@@ -259,70 +295,10 @@ logDividendSchema();
     []
   );
 
-taxData.transfers = data.transfers || [];
-taxData.hsbcStatements = data.hsbcStatements || [];
+  taxData.transfers = data.transfers || [];
+  taxData.hsbcStatements = data.hsbcStatements || [];
 
-console.log('Normalized trades:', taxData.allTrades.length);
-console.log('Sample normalized trades:', taxData.allTrades.slice(0, 10));
-
-// 1. Count normalized source values
-const sourceCounts = {};
-
-taxData.allTrades.forEach(t => {
-  const key = t._source || '(blank)';
-  sourceCounts[key] = (sourceCounts[key] || 0) + 1;
-});
-
-console.log('Source counts:', sourceCounts);
-
-// 2. Count raw action / type values
-const actionCounts = {};
-
-taxData.allTrades.forEach(t => {
-  const key = String(
-    t.action ||
-    t.type ||
-    t.tradeAction ||
-    '(blank)'
-  ).trim().toUpperCase();
-
-  actionCounts[key] = (actionCounts[key] || 0) + 1;
-});
-
-console.log('Action counts:', actionCounts);
-
-// 3. Show a compact sample for checking field names
-console.table(
-  taxData.allTrades.slice(0, 15).map(t => ({
-    date: t.date,
-    source: t.source,
-    normalizedSource: t._source,
-    account: t.account,
-    action: t.action,
-    type: t.type,
-    symbol: t.symbol,
-    quantity: t.quantity,
-    price: t.price,
-    amount: t.amount,
-    currency: t.currency
-  }))
-);
-
-// 4. Count detected sells
-const sells = taxData.allTrades.filter(t => isSell(t));
-console.log('Detected sells:', sells.length);
-console.log('Sample sells:', sells.slice(0, 10));
-
-  const sources = [...new Set(taxData.allTrades.map(t => t._source))];
-  const years = [...new Set(
-    taxData.allTrades
-      .map(t => new Date(t._date))
-      .filter(d => !isNaN(d))
-      .map(d => d.getFullYear())
-  )].sort((a, b) => b - a);
-
-  console.log('Detected sources:', sources);
-  console.log('Detected years:', years);
+  const sells = taxData.allTrades.filter(t => isSell(t));
 
   populateYearFilter();
   populateAccountFilter();
@@ -338,7 +314,7 @@ console.log('Sample sells:', sells.slice(0, 10));
     readinessCapitalError = capitalYear.error || '';
   } catch (err) {
     readinessCapitalError = String(err.message || err);
-    throw err;
+    setStatus(`Capital gains calculation error: ${readinessCapitalError}`, true);
   } finally {
     if (typeof window.loadTaxReadiness === 'function') {
       let dividendRows = [];
@@ -353,7 +329,7 @@ console.log('Sample sells:', sells.slice(0, 10));
       }
       try {
         await window.loadTaxReadiness({
-          url: GAS_URL,
+          url: gasUrl,
           trades: taxData.allTrades,
           dividends: taxData.dividends,
           capitalSales: capitalYear.sales || [],
@@ -425,59 +401,17 @@ function buildAcbLedger(sourceFilter, accountFilter) {
     ? (els.account.value || 'All')
     : (accountFilter || 'All');
 
-const debugSymbol = '03GB2311R';
-
-console.log(
-  '03GB2311R raw normalized records:',
-  JSON.stringify(
-    taxData.allTrades
-      .filter(t => {
-        const values = [
-          t.symbol,
-          t._symbol,
-          t.securityId
-        ];
-
-        return values.some(value =>
-          String(value || '')
-            .trim()
-            .toUpperCase()
-            .includes(debugSymbol)
-        );
-      })
-      .map(t => ({
-        date: t.date,
-        normalizedDate: t._date,
-
-        source: t.source,
-        normalizedSource: t._source,
-
-        account: t.account,
-        accountId: t.accountId,
-        resolvedAccount: getTradeAccount(t),
-
-        symbol: t.symbol,
-        normalizedSymbol: t._symbol,
-        securityId: t.securityId,
-
-        action: t.action,
-        resolvedAction: getTradeType(t),
-        isLanding: isLanding(t),
-
-        quantity: t.quantity,
-        normalizedQuantity: t._qty,
-
-        currency: t.currency,
-        amount: t.amount,
-        cadAmount: t.cadAmount,
-
-        reference: t.reference,
-        statementKey: t.statementKey
-      })),
-    null,
-    2
-  )
-);
+  if (window.TAX_DEBUG) {
+    const debugSymbol = '03GB2311R';
+    console.log(
+      '03GB2311R raw normalized records:',
+      taxData.allTrades.filter(t =>
+        [t.symbol, t._symbol, t.securityId].some(v =>
+          String(v || '').trim().toUpperCase().includes(debugSymbol)
+        )
+      )
+    );
+  }
 
    
   let rows = taxData.allTrades
@@ -528,46 +462,19 @@ rows = rows.filter(t => {
   return date.toISOString().slice(0, 10) >= TAX_RESIDENCY_DATE;
 });
    
-console.table(
-  rows
-    .filter(t => isSell(t))
-    .map(t => ({
-      date: t._date,
-      account: getTradeAccount(t),
-      symbol: t._symbol,
-      action: t.action,
-      type: t.type,
-      detectedAction: getTradeType(t),
-      quantity: t._qty,
-      matchesBuy: isBuy(t),
-      matchesSell: isSell(t),
-      matchesLanding: isLanding(t),
-      matchesCaOut: isCorporateActionOut(t),
-      matchesCaIn: isCorporateActionIn(t)
-    }))
-);
-
-console.table(
-  rows
-    .filter(t => t._symbol === 'TSM')
-    .map(t => ({
-      date: t._date,
-      source: t._source,
-      account: getTradeAccount(t),
-      symbol: t._symbol,
-      action: getTradeType(t),
-      rawQuantity: t.quantity,
-      normalizedQuantity: t._qty,
-      cadAmount: t.cadAmount,
-      normalizedCad: t._cad,
-      isBuy: isBuy(t),
-      isSell: isSell(t),
-      isLanding: isLanding(t),
-      isCaOut: isCorporateActionOut(t),
-      isCaIn: isCorporateActionIn(t),
-      ledgerKey: holdingKey(t)
-    }))
-);
+  if (window.TAX_DEBUG) {
+    console.table(
+      rows
+        .filter(t => isSell(t))
+        .map(t => ({
+          date: t._date,
+          account: getTradeAccount(t),
+          symbol: t._symbol,
+          detectedAction: getTradeType(t),
+          quantity: t._qty
+        }))
+    );
+  }
    
 rows.forEach(t => {
   const source = String(t._source || '').toUpperCase();
@@ -648,29 +555,18 @@ rows.forEach(t => {
 
   const pos = ledger.get(key);
 
-   if (
-  String(t._symbol || '').trim().toUpperCase() === '03GB2311R'
-) {
-  console.log('03GB2311R ledger trace:', {
-    date: t._date,
-    action: getTradeType(t),
-    key,
-
-    quantity: t._qty,
-    isLanding: isLanding(t),
-    isBuy: isBuy(t),
-    isSell: isSell(t),
-    isCorporateActionOut: isCorporateActionOut(t),
-    isCorporateActionIn: isCorporateActionIn(t),
-
-    positionQtyBefore: pos.qty,
-    positionCostNativeBefore: pos.costNative,
-    positionCostCadBefore: pos.costCad,
-
-    matchedLandingDate:
-      landingByHolding.get(key)?.record._date || null
-  });
-}
+  if (window.TAX_DEBUG && String(t._symbol || '').trim().toUpperCase() === '03GB2311R') {
+    console.log('03GB2311R ledger trace:', {
+      date: t._date,
+      action: getTradeType(t),
+      key,
+      quantity: t._qty,
+      positionQtyBefore: pos.qty,
+      positionCostNativeBefore: pos.costNative,
+      positionCostCadBefore: pos.costCad,
+      matchedLandingDate: landingByHolding.get(key)?.record._date || null
+    });
+  }
 
    const tradeCurrency = String(t.currency || '')
   .trim()
@@ -888,34 +784,27 @@ includeInTotals: true,
       
   });
 
-console.log('ACB ledger diagnostic:', {
-  selectedSource,
-  selectedAccount,
-  transactionsAfterLandingFilter: rows.length,
-  detectedSellTransactions: rows.filter(t => isSell(t)).length,
-  landingHoldings: landingByHolding.size,
-  ledgerPositions: ledger.size,
-  generatedSales: [...ledger.values()]
-    .reduce((total, pos) => total + pos.sales.length, 0)
-});
+  if (window.TAX_DEBUG) {
+    console.log('ACB ledger diagnostic:', {
+      selectedSource,
+      selectedAccount,
+      transactionsAfterLandingFilter: rows.length,
+      detectedSellTransactions: rows.filter(t => isSell(t)).length,
+      landingHoldings: landingByHolding.size,
+      ledgerPositions: ledger.size,
+      generatedSales: [...ledger.values()]
+        .reduce((total, pos) => total + pos.sales.length, 0)
+    });
+  }
 
-console.table(
-  [...ledger.values()].map(pos => ({
-    source: pos.source,
-    account: pos.account,
-    symbol: pos.symbol,
-    remainingQty: pos.qty,
-    remainingCostCad: pos.costCad,
-    salesCount: pos.sales.length
-  }))
-);
-   
   return ledger;
 }
 
 function getCraCapitalGainsRows() {
   const year = els.year.value;
   const source = els.source.value;
+  const actionFilter = els.action ? els.action.value : 'All';
+  const query = els.search ? els.search.value.trim().toLowerCase() : '';
 
   if (!year) return [];
 
@@ -926,28 +815,90 @@ function getCraCapitalGainsRows() {
     pos.sales.forEach(sale => {
       const d = new Date(sale.date);
       if (isNaN(d) || d.getFullYear() !== Number(year)) return;
+      if (actionFilter !== 'All' && (sale.action || 'Sell') !== actionFilter) return;
+      if (query) {
+        const hay = [
+          sale.symbol,
+          sale.description,
+          sale.account,
+          sale.source,
+          sale.currency
+        ].join(' ').toLowerCase();
+        if (!hay.includes(query)) return;
+      }
       rows.push(sale);
     });
   });
-console.log('Report filter diagnostic:', {
-  year: els.year.value,
-  source: els.source.value,
-  account: els.account.value,
-  generatedSaleDates: [...ledger.values()]
-    .flatMap(pos => pos.sales)
-    .map(sale => sale.date)
-});
-  rows.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+  const dir = tableSort.dir === 'desc' ? -1 : 1;
+  rows.sort((a, b) => {
+    switch (tableSort.key) {
+      case 'source':
+      case 'account':
+      case 'symbol':
+        return dir * String(a[tableSort.key] || '').localeCompare(String(b[tableSort.key] || '')) ||
+          (new Date(a.date) - new Date(b.date));
+      case 'proceedsCad':
+      case 'acbCad':
+      case 'gainCad':
+        return dir * ((Number(a[tableSort.key]) || 0) - (Number(b[tableSort.key]) || 0));
+      case 'date':
+      default:
+        return dir * (new Date(a.date) - new Date(b.date));
+    }
+  });
   return rows;
 }
 
-/* ---------------- ing ---------------- */
-
 /* ---------------- Rendering ---------------- */
 
-function CapitalGains() {
-  const rows = getCraCapitalGainsRows();
+function updateSortHeaders() {
+  document.querySelectorAll('#cra-gains-table thead th.sortable').forEach(th => {
+    const active = th.dataset.sort === tableSort.key;
+    th.classList.toggle('is-sorted', active);
+    th.setAttribute('aria-sort', active ? (tableSort.dir === 'desc' ? 'descending' : 'ascending') : 'none');
+    th.dataset.sortDir = active ? tableSort.dir : '';
+  });
+}
 
+let lastSummaryTotals = {
+  year: '',
+  source: '',
+  account: '',
+  count: 0,
+  proceeds: 0,
+  acb: 0,
+  gain: 0,
+  taxable: 0,
+  loss: 0
+};
+
+function CapitalGains() {
+  let rows = [];
+  try {
+    rows = getCraCapitalGainsRows();
+  } catch (err) {
+    els.tbody.innerHTML = `
+      <tr>
+        <td colspan="17" class="empty error">
+          Unable to calculate capital gains: ${String(err.message || err).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+        </td>
+      </tr>
+    `;
+    if (els.tfoot) els.tfoot.innerHTML = '';
+    els.proceeds.textContent = '—';
+    els.acb.textContent = '—';
+    els.gain.textContent = '—';
+    els.taxable.textContent = '—';
+    if (els.proceedsSub) els.proceedsSub.textContent = '';
+    if (els.acbSub) els.acbSub.textContent = '';
+    if (els.gainSub) els.gainSub.textContent = '';
+    if (els.taxableSub) els.taxableSub.textContent = '';
+    setStatus(`Capital gains calculation error: ${err.message}`, true);
+    return;
+  }
+
+  updateSortHeaders();
   els.tbody.innerHTML = '';
 
   function fmtAmount(value, maximumFractionDigits = 2) {
@@ -998,47 +949,52 @@ function CapitalGains() {
   let totalProceeds = 0;
   let totalAcb = 0;
   let totalGain = 0;
+  let includedCount = 0;
 
   rows.forEach(r => {
     // Summary cards remain in CAD.
- if (r.includeInTotals !== false) {
-  totalProceeds += r.proceedsCad;
-  totalAcb += r.acbCad;
-  totalGain += r.gainCad;
-}
+    if (r.includeInTotals !== false) {
+      totalProceeds += r.proceedsCad;
+      totalAcb += r.acbCad;
+      totalGain += r.gainCad;
+      includedCount++;
+    }
 
     const currency = String(
       r.currency || r.raw?.currency || ''
     ).trim().toUpperCase();
 
     const fxRate = Number(r.fxRate);
+    const accountLabel = r.source === 'IBKR' && r.account
+      ? `${r.account} (${getIbkrAccountType(r.account)})`
+      : (r.account || '—');
 
     const tr = document.createElement('tr');
 
     tr.innerHTML = `
       <td>${escapeHtml(fmtDate(r.date))}</td>
       <td>${escapeHtml(r.source)}</td>
-      <td>${escapeHtml(r.symbol)}</td>
+      <td>${escapeHtml(accountLabel)}</td>
+      <td><strong>${escapeHtml(r.symbol)}</strong></td>
       <td>${escapeHtml(r.description || '')}</td>
       <td>${escapeHtml(r.action || 'Sell')}</td>
 
-<td class="num">${fmtAmount(r.qtySold, 6)}</td>
+      <td class="num">${fmtAmount(r.qtySold, 6)}</td>
+      <td class="num">${fmtAmount(r.price, 6)}</td>
+      <td class="num">${fmtAmount(r.proceedsNative)}</td>
 
-<td class="num">${fmtAmount(r.price, 6)}</td>
+      <td class="num"
+          title="Commission already included in net proceeds; not deducted again">
+        ${fmtAmount(r.commissionNative)}
+      </td>
 
-<td class="num">${fmtAmount(r.proceedsNative)}</td>
-
-<td class="num"
-    title="Commission already included in net proceeds; not deducted again">
-  ${fmtAmount(r.commissionNative)}
-</td>
-
-<td class="num">${fmtAmount(r.acbNative)}</td>
+      <td class="num">${fmtAmount(r.acbNative)}</td>
 
       <td class="num ${gainClass(r.gainNative)}">
         ${fmtAmount(r.gainNative)}
       </td>
 
+      <td class="num">${fmtAmount(r.proceedsCad)}</td>
       <td class="num">${fmtAmount(r.acbCad)}</td>
 
       <td class="num ${gainClass(r.gainCad)}">
@@ -1059,36 +1015,92 @@ function CapitalGains() {
     els.tbody.appendChild(tr);
   });
 
+  const taxableGain = totalGain > 0 ? totalGain / 2 : 0;
+  const netCapitalLoss = totalGain < 0 ? Math.abs(totalGain) / 2 : 0;
+
+  lastSummaryTotals = {
+    year: els.year.value,
+    source: els.source.value,
+    account: els.account.value,
+    count: includedCount,
+    proceeds: totalProceeds,
+    acb: totalAcb,
+    gain: totalGain,
+    taxable: taxableGain,
+    loss: netCapitalLoss
+  };
+
   els.proceeds.textContent = fmtCad(totalProceeds);
   els.acb.textContent = fmtCad(totalAcb);
   els.gain.textContent = fmtCad(totalGain);
+  els.gain.className = totalGain >= 0 ? 'positive' : 'negative';
+  els.taxable.textContent = fmtCad(taxableGain);
 
-  // Preserve the existing planning-summary calculation.
-  els.taxable.textContent = fmtCad(totalGain / 2);
+  if (els.proceedsSub) {
+    els.proceedsSub.textContent = `${includedCount} disposition${includedCount === 1 ? '' : 's'} (net of commissions)`;
+  }
+  if (els.acbSub) {
+    els.acbSub.textContent = `Weighted-average CAD cost basis`;
+  }
+  if (els.gainSub) {
+    els.gainSub.textContent = totalGain >= 0 ? 'Net capital gain before 50% inclusion' : 'Net capital loss before 50% inclusion';
+  }
+  if (els.taxableSub) {
+    els.taxableSub.textContent = totalGain < 0
+      ? `Net capital loss (50%): ${fmtCad(netCapitalLoss)} — carryback/forward`
+      : '50% inclusion preview (Line 12700)';
+  }
+
+  if (els.tfoot) {
+    els.tfoot.innerHTML = rows.length
+      ? `
+        <tr>
+          <th colspan="12" scope="row">
+            Filtered total (${includedCount} disposition${includedCount === 1 ? '' : 's'} in CAD)
+          </th>
+          <td class="num">${escapeHtml(fmtCad(totalProceeds))}</td>
+          <td class="num">${escapeHtml(fmtCad(totalAcb))}</td>
+          <td class="num ${gainClass(totalGain)}">${escapeHtml(fmtCad(totalGain))}</td>
+          <td colspan="2"></td>
+        </tr>
+      `
+      : '';
+  }
 
   if (!rows.length) {
     const tr = document.createElement('tr');
 
     tr.innerHTML = `
-      <td colspan="15" class="empty">
-        No realized sales for this year and account source.
+      <td colspan="17" class="empty">
+        No realized sales match the current year, account, and search filters.
       </td>
     `;
 
     els.tbody.appendChild(tr);
+  }
+
+  if (capitalYear.tab === 'positions') {
+    capitalYear.render();
+  }
+  if (typeof updateWorkflowGuide === 'function') {
+    updateWorkflowGuide();
   }
 }
 
 /* ---------------- CSV export ---------------- */
 
 function exportCraCsv() {
-  const rows = getCraCapitalGainsRows()
-    .filter(r => r.includeInTotals !== false);
-
-  // Keep the remainder of the existing export function.
+  let rows = [];
+  try {
+    rows = getCraCapitalGainsRows()
+      .filter(r => r.includeInTotals !== false);
+  } catch (err) {
+    setStatus(`Export failed: ${err.message}`, true);
+    return;
+  }
 
   if (!rows.length) {
-    alert('No capital-gains rows to export.');
+    setStatus('No capital-gains rows match the current filter to export.', true);
     return;
   }
 
@@ -1096,14 +1108,23 @@ function exportCraCsv() {
     'Tax Year',
     'Date Sold',
     'Account Source',
+    'Account',
+    'Account Type',
     'Symbol',
     'Description',
+    'Action',
     'Quantity Sold',
+    'Price',
+    'Currency',
+    'Proceeds Native',
+    'Commission Native',
+    'ACB Native',
+    'Gain Loss Native',
     'Proceeds CAD',
+    'Commission CAD',
     'ACB CAD',
     'Outlays CAD',
     'Capital Gain Loss CAD',
-    'Capital Gain Loss USD',
     'FX Rate',
     'Transaction Reference'
   ];
@@ -1114,21 +1135,30 @@ function exportCraCsv() {
     year,
     fmtDate(r.date),
     r.source,
+    r.account || '',
+    r.source === 'IBKR' && r.account ? getIbkrAccountType(r.account) : '',
     r.symbol,
     r.description || '',
+    r.action || 'Sell',
     r.qtySold,
+    Number.isFinite(r.price) ? r.price : '',
+    r.currency || '',
+    Number.isFinite(r.proceedsNative) ? r.proceedsNative.toFixed(2) : '',
+    Number.isFinite(r.commissionNative) ? r.commissionNative.toFixed(2) : '',
+    Number.isFinite(r.acbNative) ? r.acbNative.toFixed(2) : '',
+    Number.isFinite(r.gainNative) ? r.gainNative.toFixed(2) : '',
     r.proceedsCad.toFixed(2),
+    Number.isFinite(r.commissionCad) ? r.commissionCad.toFixed(2) : '',
     r.acbCad.toFixed(2),
     r.outlaysCad.toFixed(2),
     r.gainCad.toFixed(2),
-    r.gainUsd ? r.gainUsd.toFixed(2) : '',
     r.fxRate ? r.fxRate.toFixed(6) : '',
     r.raw._id || ''
   ]);
 
-  const csv = [headers, ...csvRows]
+  const csv = '\uFEFF' + [headers, ...csvRows]
     .map(row => row.map(csvEscape).join(','))
-    .join('\n');
+    .join('\r\n');
 
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -1138,12 +1168,15 @@ function exportCraCsv() {
   a.download = `CRA_Realized_Capital_Gains_${year}_${els.source.value}.csv`;
   a.click();
 
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function csvEscape(value) {
-  const s = String(value ?? '');
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  let s = String(value ?? '');
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) {
+    s = "'" + s;
+  }
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 function getTradeAccount(t) {
@@ -1424,16 +1457,20 @@ function logDividendSchema() {
 }
 
 
-/* Capital-gains yearly review: presentation and isolated planning scenarios. */
+/* Capital-gains yearly review: presentation, remaining ACB view, and isolated planning scenarios. */
 const capitalYear = {
-  root: null, detail: null, tab: 'year', ledger: new Map(), sales: [], error: '',
-  source: 'All', account: 'All', category: 'All', measure: 'gainCad',
+  root: null, detail: null, positionsRoot: null, tab: 'detail', ledger: new Map(), sales: [], error: '', planError: '',
+  source: 'All', account: 'All', category: 'All', measure: 'gainCad', showZeroPositions: false,
   expanded: new Set(), scenarios: [], sequence: 0, cutoff: '',
   measures: {proceedsCad:'Net sale proceeds',acbCad:'ACB sold',gainCad:'Realized gain / loss',count:'Dispositions'},
   esc(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   },
-  fmt(value) { return Number.isFinite(value) ? value.toLocaleString('en-CA',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—'; },
+  fmt(value, digits = 2) {
+    return Number.isFinite(value)
+      ? value.toLocaleString('en-CA', { minimumFractionDigits: digits === 2 ? 2 : 0, maximumFractionDigits: digits })
+      : '—';
+  },
   normalize(symbol) {
     const s=String(symbol || '').trim().toUpperCase(); const m=s.match(/^(\d{1,5})\.HK$/);
     return m ? m[1].padStart(5,'0')+'.HK' : s;
@@ -1460,15 +1497,16 @@ const capitalYear = {
     const detail=document.createElement('div');
     while(card.firstChild) detail.appendChild(card.firstChild);
     const nav=document.createElement('div');nav.className='cgy-nav';
-    nav.innerHTML='<button type="button" data-cgy-tab="detail">Detailed Capital Gains</button><button type="button" data-cgy-tab="year">Yearly Review & Forecast</button>';
+    nav.innerHTML='<button type="button" data-cgy-tab="detail">Detailed Capital Gains</button><button type="button" data-cgy-tab="positions">Remaining Positions (ACB)</button><button type="button" data-cgy-tab="year">Yearly Review &amp; Forecast</button>';
+    const positionsRoot=document.createElement('section');positionsRoot.id='capital-positions-view';
     const root=document.createElement('section');root.id='capital-year-review';
-    card.append(nav,detail,root);this.root=root;this.detail=detail;
+    card.append(nav,detail,positionsRoot,root);this.root=root;this.detail=detail;this.positionsRoot=positionsRoot;
     card.classList.add('capital-year-card');
     nav.onclick=e => {const b=e.target.closest('[data-cgy-tab]');if(b){this.tab=b.dataset.cgyTab;this.render();}};
   },
   refresh() {
     this.ensureUI(); if(!this.root) return;
-    this.error='';this.ledger=new Map();this.sales=[];
+    this.error='';this.planError='';this.ledger=new Map();this.sales=[];
     try {
       this.ledger=buildAcbLedger('All','All');
       this.sales=[...this.ledger.values()].flatMap(p => p.sales).filter(r => r.includeInTotals!==false)
@@ -1495,11 +1533,151 @@ const capitalYear = {
         forecast:true,scenarioId:s.id};
     });
   },
+  renderPositions() {
+    if (!this.positionsRoot) return;
+    const E = v => this.esc(v);
+    const sourceFilter = String(els.source?.value || 'All').toUpperCase();
+    const accountFilter = els.account?.value || 'All';
+    const query = String(els.search?.value || '').trim().toLowerCase();
+
+    const rows = [...this.ledger.values()]
+      .filter(p => {
+        if (sourceFilter !== 'ALL' && String(p.source || '').toUpperCase() !== sourceFilter) return false;
+        if (accountFilter !== 'All' && p.account !== accountFilter) return false;
+        if (!this.showZeroPositions && p.qty <= 1e-7) return false;
+        if (query) {
+          const hay = [p.source, p.account, p.symbol, p.currency].join(' ').toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.source.localeCompare(b.source) || a.account.localeCompare(b.account) || a.symbol.localeCompare(b.symbol));
+
+    const totalCostCad = rows.reduce((sum, p) => sum + (Number.isFinite(p.costCad) ? p.costCad : 0), 0);
+    const openCount = rows.filter(p => p.qty > 1e-7).length;
+
+    this.positionsRoot.innerHTML = `
+      <div class="cgy-pos-header">
+        <div>
+          <h3>Remaining ACB Ledger Positions</h3>
+          <p class="cgy-note">
+            Ending positions after all loaded transactions (latest loaded date: ${E(this.cutoff || 'unavailable')}).
+            Filtered by the Source, Account, and Search controls above. Useful for reconciling year-end broker holdings and T5008 book values.
+          </p>
+        </div>
+        <div class="cgy-controls">
+          <label class="cgy-checkbox-inline">
+            <input type="checkbox" data-cgy-pos-zero ${this.showZeroPositions ? 'checked' : ''}>
+            Show closed (0 qty) positions
+          </label>
+          <button type="button" data-cgy-pos-export ${!rows.length ? 'disabled' : ''}>Export Positions CSV</button>
+        </div>
+      </div>
+      ${this.error ? `<p class="cgy-warning">${E(this.error)}</p>` : ''}
+      <div class="cgy-scroll">
+        <table class="cgy-table">
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>Account</th>
+              <th>Symbol</th>
+              <th>CCY</th>
+              <th class="cgy-num">Remaining Qty</th>
+              <th class="cgy-num">Avg ACB / Unit (Native)</th>
+              <th class="cgy-num">Total ACB (Native)</th>
+              <th class="cgy-num">Avg ACB / Unit (CAD)</th>
+              <th class="cgy-num">Total ACB (CAD)</th>
+              <th class="cgy-num">Sales</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(p => {
+              const avgNative = p.qty > 1e-7 ? p.costNative / p.qty : null;
+              const avgCad = p.qty > 1e-7 ? p.costCad / p.qty : null;
+              const accountLabel = p.source === 'IBKR' && p.account
+                ? `${p.account} (${getIbkrAccountType(p.account)})`
+                : (p.account || '—');
+              return `
+                <tr>
+                  <td>${E(p.source)}</td>
+                  <td>${E(accountLabel)}</td>
+                  <td><strong>${E(p.symbol)}</strong></td>
+                  <td>${E(p.currency || '—')}</td>
+                  <td class="cgy-num">${this.fmt(p.qty, 6)}</td>
+                  <td class="cgy-num">${this.fmt(avgNative, 4)}</td>
+                  <td class="cgy-num">${this.fmt(p.costNative)}</td>
+                  <td class="cgy-num">${this.fmt(avgCad, 4)}</td>
+                  <td class="cgy-num">${this.fmt(p.costCad)}</td>
+                  <td class="cgy-num">${p.sales.length}</td>
+                </tr>
+              `;
+            }).join('') || `
+              <tr>
+                <td colspan="10">No ACB positions match the current filters.</td>
+              </tr>
+            `}
+          </tbody>
+          ${rows.length ? `
+            <tfoot>
+              <tr>
+                <th colspan="8" scope="row">Displayed positions (${openCount} open / ${rows.length} listed) — Total ACB CAD</th>
+                <td class="cgy-num"><strong>${E(fmtCad(totalCostCad))}</strong></td>
+                <td></td>
+              </tr>
+            </tfoot>
+          ` : ''}
+        </table>
+      </div>
+    `;
+
+    this.positionsRoot.onchange = e => {
+      if (e.target.matches('[data-cgy-pos-zero]')) {
+        this.showZeroPositions = e.target.checked;
+        this.renderPositions();
+      }
+    };
+    this.positionsRoot.onclick = e => {
+      if (e.target.closest('[data-cgy-pos-export]')) {
+        const headers = ['Source', 'Account', 'Account Type', 'Symbol', 'Currency', 'Remaining Qty', 'Avg ACB Native', 'Total ACB Native', 'Avg ACB CAD', 'Total ACB CAD', 'Realized Sales Count'];
+        const csvRows = rows.map(p => {
+          const avgNative = p.qty > 1e-7 ? (p.costNative / p.qty).toFixed(4) : '';
+          const avgCad = p.qty > 1e-7 ? (p.costCad / p.qty).toFixed(4) : '';
+          return [
+            p.source,
+            p.account,
+            p.source === 'IBKR' && p.account ? getIbkrAccountType(p.account) : '',
+            p.symbol,
+            p.currency || '',
+            p.qty,
+            avgNative,
+            p.costNative.toFixed(2),
+            avgCad,
+            p.costCad.toFixed(2),
+            p.sales.length
+          ];
+        });
+        const csv = '\uFEFF' + [headers, ...csvRows].map(r => r.map(csvEscape).join(',')).join('\r\n');
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `CRA_Remaining_ACB_Positions_${els.source?.value || 'All'}.csv`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    };
+  },
   render() {
     if(!this.root) return;
-    const root=this.root,E=v=>this.esc(v),s=this;
-    this.detail.hidden=this.tab!=='detail';root.hidden=this.tab!=='year';
+    const root=this.root,E=v=>this.esc(v);
+    this.detail.hidden=this.tab!=='detail';
+    if (this.positionsRoot) this.positionsRoot.hidden=this.tab!=='positions';
+    root.hidden=this.tab!=='year';
     root.parentElement.querySelectorAll('[data-cgy-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cgyTab===this.tab)));
+    if (this.tab==='positions') {
+      this.renderPositions();
+      return;
+    }
+    if (this.tab!=='year') return;
     let plans=[];try{plans=this.planRows();}catch(e){this.error=e.message;}
     const all=this.sales.concat(plans);
     const unique=a=>[...new Set(a)].sort();
@@ -1539,7 +1717,7 @@ const capitalYear = {
       cells.push({node,column:c,rows,value,missing});
       return `<td class="cgy-num ${c.basis!=='actual'?'cgy-plan':''}"><button type="button" data-cgy-cell="${cells.length-1}">${this.measure==='count'?value:this.fmt(value)}</button>${missing?`<small>${missing} missing</small>`:''}</td>`;
     };
-    root.innerHTML=`<h3>Capital Gains — Yearly Review & Forecast</h3>
+    root.innerHTML=`<h3>Capital Gains — Yearly Review &amp; Forecast</h3>
       <p class="cgy-note">CAD · Existing ACB ledger · Independent of the detailed report's year/source/account filters. Historical totals cover loaded sale records only, not proof of complete reporting. IBKR categories are identifier-based groupings, not tax-domicile determinations.</p>
       ${this.error?`<p class="cgy-warning">${E(this.error)}</p>`:''}
       <div class="cgy-controls">${select('source','Source',sources)}${select('account','Account',accounts)}${select('category','Category',categories)}
@@ -1551,17 +1729,70 @@ const capitalYear = {
       <p class="cgy-note">Remaining positions are the existing engine's end-of-loaded-ledger positions (latest loaded transaction: ${E(this.cutoff||'unavailable')}). This is not a live holdings feed. Scenarios must be dated after that snapshot, assume no intervening purchases or corporate actions, and allocate the existing remaining ACB proportionally. Multiple plans for one position consume its quantity in date order. Plans stay in memory only and are cleared on data refresh. This is not a final tax-payable calculation.</p>
       <form data-cgy-form class="cgy-controls">
       <label>Remaining position<select name="position" required>${positions.map(p=>`<option value="${E(this.key(p))}">${E(p.source+' / '+p.account+' / '+p.symbol+' · '+p.qty+' '+p.currency)}</option>`).join('')}</select></label>
-      <label>Sale date<input name="date" type="date" min="${E(this.minimumPlanDate())}" required></label>
-      <label>Quantity<input name="qty" type="number" min="0.00000001" step="any" required></label>
-      <label>Price / unit (position CCY)<input name="price" type="number" min="0" step="any" required></label>
-      <label>Selling fee (same CCY)<input name="fee" type="number" min="0" step="any" value="0" required></label>
-      <label>CAD per 1 native unit<input name="fx" type="number" min="0.00000001" step="any" required></label>
+      <label>Sale date<input name="date" type="date" min="${E(this.minimumPlanDate())}" value="${E(this.minimumPlanDate())}" required></label>
+      <label>Quantity<div class="cgy-qty-wrap"><input name="qty" type="number" min="0.00000001" step="any" placeholder="Shares" required><button type="button" data-cgy-action="max-qty" ${!positions.length?'disabled':''}>Sell all</button></div></label>
+      <label>Price / unit (<span data-cgy-ccy>CCY</span>)<input name="price" type="number" min="0" step="any" placeholder="0.00" required></label>
+      <label>Selling fee (<span data-cgy-ccy>CCY</span>)<input name="fee" type="number" min="0" step="any" value="0" required></label>
+      <label>CAD per 1 native unit<input name="fx" type="number" min="0.00000001" step="any" placeholder="e.g. 1.38" required></label>
       <button type="submit" ${!positions.length?'disabled':''}>Add planned sale</button></form>
+      <div class="cgy-plan-helper" data-cgy-plan-helper></div>
+      <div class="cgy-plan-preview" data-cgy-plan-preview></div>
+      ${this.planError?`<p class="cgy-warning" role="alert">${E(this.planError)}</p>`:''}
       <p class="cgy-note">CAD positions require FX = 1. Estimated proceeds = quantity × price − selling fee; estimated gain = CAD proceeds − allocated existing CAD ACB. Historical selling fees remain handled by the original engine and are not deducted twice.</p>
       <ul>${this.scenarios.map(p=>{const row=plans.find(r=>r.scenarioId===p.id);return `<li>${E(p.date)} · ${E(row?.symbol)} · ${p.qty} units · estimated gain CAD ${this.fmt(row?.gainCad)} <button type="button" data-cgy-remove="${p.id}">Remove</button></li>`;}).join('')}</ul>
       <button type="button" data-cgy-action="clear">Clear planned sales</button>
       </details><div data-cgy-records></div>`;
+
+    const form = root.querySelector('[data-cgy-form]');
+    const updatePlanHelper = () => {
+      if (!form) return;
+      const p = this.ledger.get(form.elements.position?.value);
+      const helperEl = root.querySelector('[data-cgy-plan-helper]');
+      const previewEl = root.querySelector('[data-cgy-plan-preview]');
+      root.querySelectorAll('[data-cgy-ccy]').forEach(el => {
+        el.textContent = p?.currency || 'CCY';
+      });
+      if (!p) {
+        if (helperEl) helperEl.textContent = 'No open positions available.';
+        if (previewEl) previewEl.textContent = '';
+        return;
+      }
+      const avgCad = p.qty > 0 ? p.costCad / p.qty : 0;
+      const avgNative = p.qty > 0 ? p.costNative / p.qty : 0;
+      if (p.currency === 'CAD' && form.elements.fx) {
+        form.elements.fx.value = '1';
+      }
+      if (helperEl) {
+        helperEl.textContent = `Available: ${this.fmt(p.qty, 6)} ${p.symbol} · Avg ACB: ${this.fmt(avgCad, 4)} CAD/unit (${this.fmt(avgNative, 4)} ${p.currency}/unit) · Total remaining ACB: ${fmtCad(p.costCad)}`;
+      }
+      const q = Number(form.elements.qty?.value);
+      const pr = Number(form.elements.price?.value);
+      const fe = Number(form.elements.fee?.value || 0);
+      const fx = Number(form.elements.fx?.value);
+      if (previewEl) {
+        if (Number.isFinite(q) && q > 0 && Number.isFinite(pr) && pr >= 0 && Number.isFinite(fe) && fe >= 0 && Number.isFinite(fx) && fx > 0) {
+          const frac = Math.min(q / p.qty, 1);
+          const estProcCad = (q * pr - fe) * fx;
+          const estAcbCad = p.costCad * frac;
+          const estGainCad = estProcCad - estAcbCad;
+          previewEl.textContent = `Live preview: Est. Proceeds ${fmtCad(estProcCad)} − Est. ACB ${fmtCad(estAcbCad)} = Est. Gain/Loss ${fmtCad(estGainCad)}`;
+        } else {
+          previewEl.textContent = '';
+        }
+      }
+    };
+    updatePlanHelper();
+
+    root.oninput = e => {
+      if (e.target.closest('[data-cgy-form]')) updatePlanHelper();
+    };
     root.onchange=e=>{
+      if (e.target.name === 'position' && e.target.closest('[data-cgy-form]')) {
+        const p = this.ledger.get(e.target.value);
+        if (form?.elements.fx) form.elements.fx.value = p?.currency === 'CAD' ? '1' : '';
+        updatePlanHelper();
+        return;
+      }
       const k=e.target.dataset.cgyFilter;if(!k)return;
       this[k]=e.target.value;if(k==='source'){this.account='All';this.category='All';}if(k==='account')this.category='All';this.render();
     };
@@ -1577,15 +1808,20 @@ const capitalYear = {
         if(entry.fee>entry.qty*entry.price)throw new Error('Selling fee exceeds gross proceeds.');
         this.scenarios.push(entry);
         try{this.planRows();}catch(err){this.scenarios=this.scenarios.filter(r=>r.id!==entry.id);throw err;}
-        this.error='';this.render();this.root.querySelector('.cgy-planning').open=true;
-      }catch(err){alert(err.message);}
+        this.error='';this.planError='';this.render();this.root.querySelector('.cgy-planning').open=true;
+      }catch(err){this.planError=err.message;this.render();this.root.querySelector('.cgy-planning').open=true;}
     };
     root.onclick=e=>{
       const node=e.target.closest('[data-cgy-node]');if(node){const k=node.dataset.cgyNode;if(this.expanded.has(k))this.expanded.delete(k);else this.expanded.add(k);this.render();return;}
-      const remove=e.target.closest('[data-cgy-remove]');if(remove){this.scenarios=this.scenarios.filter(p=>p.id!==Number(remove.dataset.cgyRemove));this.render();this.root.querySelector('.cgy-planning').open=true;return;}
+      const remove=e.target.closest('[data-cgy-remove]');if(remove){this.scenarios=this.scenarios.filter(p=>p.id!==Number(remove.dataset.cgyRemove));this.planError='';this.render();this.root.querySelector('.cgy-planning').open=true;return;}
       const action=e.target.closest('[data-cgy-action]')?.dataset.cgyAction;
+      if(action==='max-qty'){
+        const p=this.ledger.get(form?.elements.position?.value);
+        if(p&&form?.elements.qty){form.elements.qty.value=String(p.qty);updatePlanHelper();}
+        return;
+      }
       if(action==='expand'||action==='collapse'){this.expanded.clear();if(action==='expand')tree.filter(n=>n.children).forEach(n=>this.expanded.add(JSON.stringify(n.path)));this.render();return;}
-      if(action==='clear'){this.scenarios=[];this.render();return;}
+      if(action==='clear'){this.scenarios=[];this.planError='';this.render();return;}
       if(action==='export'){
         const lines=[['Measure','Source','Account','Category','Year','Basis','Value CAD or count','Missing','Records']];
         cells.forEach(c=>lines.push([this.measures[this.measure],...Array.from({length:3},(_,i)=>c.node.path[i]||''),c.column.year,c.column.basis,c.value??'',c.missing,c.rows.length]));
@@ -1712,10 +1948,199 @@ els.source.addEventListener('change', () => {
 });
 
 els.account.addEventListener('change', CapitalGains);
+if (els.action) els.action.addEventListener('change', CapitalGains);
+if (els.search) els.search.addEventListener('input', CapitalGains);
+
+if (els.clear) {
+  els.clear.addEventListener('click', () => {
+    els.source.value = 'All';
+    populateAccountFilter();
+    els.account.value = 'All';
+    if (els.action) els.action.value = 'All';
+    if (els.search) els.search.value = '';
+    CapitalGains();
+  });
+}
+
+if (els.copyTotals) {
+  els.copyTotals.addEventListener('click', async () => {
+    const t = lastSummaryTotals;
+    const text = [
+      `CRA Capital Gains Summary (${t.year || 'All'} | ${t.source} | ${t.account})`,
+      `Dispositions: ${t.count}`,
+      `Total Proceeds CAD: ${t.proceeds.toFixed(2)}`,
+      `Total ACB CAD: ${t.acb.toFixed(2)}`,
+      `Net Capital Gain/Loss CAD: ${t.gain.toFixed(2)}`,
+      t.gain < 0
+        ? `Net Capital Loss (50%): ${t.loss.toFixed(2)}`
+        : `Taxable Capital Gain (50% / Line 12700 preview): ${t.taxable.toFixed(2)}`
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('Copied CAD capital-gains totals to clipboard.');
+    } catch (err) {
+      setStatus('Clipboard unavailable; copy totals from the summary cards above.', true);
+    }
+  });
+}
+
+if (els.saveGasBtn) {
+  els.saveGasBtn.addEventListener('click', async () => {
+    const raw = String(els.gasUrlInput?.value || '').trim();
+    if (!raw) {
+      localStorage.removeItem('ibkr_gas_url');
+      syncGasUi();
+      setStatus('Cleared Google Sheets Web App URL.', true);
+      return;
+    }
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:') throw new Error('URL must start with https://');
+      localStorage.setItem('ibkr_gas_url', raw);
+      if (els.gasConfig) els.gasConfig.open = false;
+      syncGasUi();
+      await loadTaxData();
+    } catch (err) {
+      setStatus(`Invalid Web App URL: ${err.message}`, true);
+    }
+  });
+}
+
+document.querySelectorAll('#cra-gains-table thead th.sortable').forEach(th => {
+  th.addEventListener('click', () => {
+    const key = th.dataset.sort;
+    if (tableSort.key === key) {
+      tableSort.dir = tableSort.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      tableSort.key = key;
+      tableSort.dir = key === 'date' ? 'asc' : 'desc';
+    }
+    CapitalGains();
+  });
+});
+
+let activeWorksheetView = 'gains';
+
+function setWorksheetView(view) {
+  activeWorksheetView = ['gains', 'positions', 'dividends', 'readiness', 'all'].includes(view)
+    ? view
+    : 'gains';
+
+  const gainsCard = document.getElementById('cra-gains-card');
+  const divCard = document.getElementById('foreign-dividend-worksheet');
+  const readyCard = document.getElementById('tax-readiness');
+
+  const showGains = ['gains', 'positions', 'all'].includes(activeWorksheetView);
+  const showDivs = ['dividends', 'all'].includes(activeWorksheetView);
+  const showReady = ['readiness', 'all'].includes(activeWorksheetView);
+
+  if (gainsCard) gainsCard.classList.toggle('cra-section-collapsed', !showGains);
+  if (divCard) divCard.classList.toggle('cra-section-collapsed', !showDivs);
+  if (readyCard) readyCard.classList.toggle('cra-section-collapsed', !showReady);
+
+  if (activeWorksheetView === 'positions') {
+    capitalYear.ensureUI();
+    capitalYear.tab = 'positions';
+    capitalYear.render();
+  } else if (activeWorksheetView === 'gains' && capitalYear.tab === 'positions') {
+    capitalYear.ensureUI();
+    capitalYear.tab = 'detail';
+    capitalYear.render();
+  }
+
+  document.querySelectorAll('#cra-workflow-strip [data-cra-view]').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.craView === activeWorksheetView));
+  });
+}
+
+function updateWorkflowGuide() {
+  const guide = document.getElementById('cra-next-guide');
+  if (!guide) return;
+
+  const gasUrl = getGasUrl();
+  if (!gasUrl) {
+    guide.innerHTML = '<strong>Next step:</strong> Expand <em>Data connection</em> above, paste your Google Sheets Web App URL, and click <em>Save URL &amp; Reload</em>.';
+    return;
+  }
+
+  const divRows = typeof window.getDividendReadinessSnapshot === 'function'
+    ? window.getDividendReadinessSnapshot()
+    : [];
+  const selectedYear = els.year?.value || '';
+  const yearDivIssues = divRows.filter(r =>
+    (!selectedYear || String(r.date || '').slice(0, 4) === String(selectedYear)) &&
+    r.source !== 'IBKR' &&
+    !['balanced', 'recordedTax'].includes(r.reconciliationCategory)
+  ).length;
+
+  const readySummary = document.querySelector('#tax-readiness summary');
+  const readyBtn = document.querySelector('#cra-workflow-strip [data-cra-view="readiness"]');
+  const readyBadge = document.querySelector('#tax-readiness')?.dataset.trOpenCount;
+  if (readyBtn && readyBadge !== undefined) {
+    readyBtn.textContent = Number(readyBadge) > 0
+      ? `4. Tax Readiness (${readyBadge} open)`
+      : '4. Tax Readiness ✓';
+  }
+
+  const divBtn = document.querySelector('#cra-workflow-strip [data-cra-view="dividends"]');
+  if (divBtn && divRows.length) {
+    divBtn.textContent = yearDivIssues > 0
+      ? `3. Foreign Dividends (${yearDivIssues} review)`
+      : '3. Foreign Dividends ✓';
+  }
+
+  if (!taxData.allTrades.length) {
+    guide.innerHTML = '<strong>Next step:</strong> Click <em>Refresh</em> to load your investment transactions from Google Sheets.';
+    return;
+  }
+
+  if (yearDivIssues > 0) {
+    guide.innerHTML = `<strong>Next recommended step:</strong> Review <strong>${yearDivIssues}</strong> HSBC dividend/withholding item(s) for ${selectedYear || 'selected year'} in <button type="button" class="cra-guide-link" data-cra-guide-go="dividends">3. Foreign Dividends</button>, then check <button type="button" class="cra-guide-link" data-cra-guide-go="readiness">4. Tax Readiness</button>.`;
+    return;
+  }
+
+  if (readyBadge !== undefined && Number(readyBadge) > 0) {
+    guide.innerHTML = `<strong>Next recommended step:</strong> Resolve or confirm <strong>${readyBadge}</strong> item(s) in <button type="button" class="cra-guide-link" data-cra-guide-go="readiness">4. Tax Readiness</button>, then proceed to <button type="button" class="cra-guide-link" data-cra-guide-go="t1">5. T1 Preparation →</button>.`;
+    return;
+  }
+
+  guide.innerHTML = `<strong>Investment worksheets ready:</strong> Verify your capital gains (${lastSummaryTotals.count} dispositions, Taxable 50%: ${fmtCad(lastSummaryTotals.taxable)}) and open <button type="button" class="cra-guide-link" data-cra-guide-go="t1">5. T1 Preparation →</button>.`;
+}
+
+document.getElementById('cra-next-guide')?.addEventListener('click', e => {
+  const btn = e.target.closest('[data-cra-guide-go]');
+  if (!btn) return;
+  const target = btn.dataset.craGuideGo;
+  if (target === 't1') {
+    document.querySelector('#cra-workspace-header button[data-workspace="t1"]')?.click();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  setWorksheetView(target);
+});
+
+document.getElementById('cra-workflow-strip')?.addEventListener('click', e => {
+  const viewBtn = e.target.closest('[data-cra-view]');
+  if (viewBtn) {
+    setWorksheetView(viewBtn.dataset.craView);
+    return;
+  }
+  const btn = e.target.closest('[data-cra-jump]');
+  if (!btn) return;
+  if (btn.dataset.craJump === 't1') {
+    const t1Btn = document.querySelector('#cra-workspace-header button[data-workspace="t1"]');
+    if (t1Btn) {
+      t1Btn.click();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+});
 
 els.refresh.addEventListener('click', async () => {
   try {
     await loadTaxData();
+    setWorksheetView(activeWorksheetView);
+    updateWorkflowGuide();
   } catch (err) {
     console.error(err);
     setStatus(`Failed to load data: ${err.message}`, true);
@@ -1724,9 +2149,17 @@ els.refresh.addEventListener('click', async () => {
 
 els.export.addEventListener('click', exportCraCsv);
 
+window.addEventListener('t1-investment-data-ready', () => {
+  setWorksheetView(activeWorksheetView);
+  updateWorkflowGuide();
+});
+
 (async function initTaxPage() {
   try {
+    setWorksheetView('gains');
     await loadTaxData();
+    setWorksheetView(activeWorksheetView);
+    updateWorkflowGuide();
   } catch (err) {
     console.error(err);
     setStatus(`Failed to initialize tax page: ${err.message}`, true);

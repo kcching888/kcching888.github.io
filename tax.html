@@ -21,78 +21,131 @@
   </header>
 
   <main>
-    <section class="card">
-      <div class="filters">
-        <label>
-          Tax year
-          <select id="f-cra-year"></select>
-        </label>
+    <section class="card" id="cra-overview-card">
+      <div class="cra-card-header-row">
+        <div class="filters">
+          <label>
+            Tax year
+            <select id="f-cra-year"></select>
+          </label>
 
-        <label>
-          Account source
-          <select id="f-cra-source">
-            <option value="All">All</option>
-            <option value="IBKR">IBKR</option>
-            <option value="HSBC">HSBC</option>
-          </select>
-        </label>
-        <label>
-  Individual account
-  <select id="f-cra-account">
-    <option value="All">All accounts</option>
-  </select>
-</label>
+          <label>
+            Account source
+            <select id="f-cra-source">
+              <option value="All">All</option>
+              <option value="IBKR">IBKR</option>
+              <option value="HSBC">HSBC</option>
+            </select>
+          </label>
 
-        <button id="btn-cra-refresh">Refresh</button>
-        <button id="btn-cra-export">Export CRA CSV</button>
+          <label>
+            Individual account
+            <select id="f-cra-account">
+              <option value="All">All accounts</option>
+            </select>
+          </label>
+
+          <label>
+            Action
+            <select id="f-cra-action">
+              <option value="All">All actions</option>
+              <option value="Sell">Sell</option>
+              <option value="Corporate Action Out">Corporate Action Out</option>
+            </select>
+          </label>
+
+          <label class="filter-search">
+            Search symbol / desc
+            <input id="f-cra-search" type="search" placeholder="e.g. AAPL, TSM, U104..." autocomplete="off">
+          </label>
+
+          <div class="filter-actions">
+            <button type="button" id="btn-cra-clear" class="btn-secondary">Clear filters</button>
+            <button type="button" id="btn-cra-refresh">Refresh</button>
+            <button type="button" id="btn-cra-export">Export CRA CSV</button>
+            <button type="button" id="btn-cra-copy-totals" class="btn-secondary" title="Copy CAD summary totals to clipboard">Copy CAD totals</button>
+          </div>
+        </div>
       </div>
 
-      <div id="cra-status" class="status"></div>
+      <details id="cra-gas-config" class="cra-gas-config">
+        <summary>
+          <span>Data connection (Google Sheets Web App)</span>
+          <span id="cra-gas-badge" class="cra-pill cra-pill-warn">Checking…</span>
+        </summary>
+        <div class="cra-gas-form">
+          <label>
+            Apps Script Web App URL
+            <input id="f-cra-gas-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+          </label>
+          <button type="button" id="btn-cra-save-gas">Save URL &amp; Reload</button>
+        </div>
+      </details>
+
+      <div id="cra-status" class="status" role="status" aria-live="polite"></div>
+      <div id="cra-next-guide" class="cra-next-guide" aria-live="polite"></div>
 
       <div class="summary-grid">
         <div class="summary">
-          <span>Total proceeds</span>
+          <span>Total proceeds (CAD)</span>
           <strong id="sum-proceeds">—</strong>
+          <small id="sum-proceeds-sub" class="summary-sub"></small>
         </div>
         <div class="summary">
-          <span>Total ACB</span>
+          <span>Total ACB (CAD)</span>
           <strong id="sum-acb">—</strong>
+          <small id="sum-acb-sub" class="summary-sub"></small>
         </div>
         <div class="summary">
-          <span>Net capital gain / loss</span>
+          <span>Net capital gain / loss (CAD)</span>
           <strong id="sum-gain">—</strong>
+          <small id="sum-gain-sub" class="summary-sub"></small>
         </div>
         <div class="summary">
-          <span>Taxable capital gain</span>
+          <span>Taxable capital gain (50% CAD)</span>
           <strong id="sum-taxable">—</strong>
+          <small id="sum-taxable-sub" class="summary-sub"></small>
         </div>
       </div>
+
+      <nav id="cra-workflow-strip" class="cra-workflow-strip" aria-label="Tax reconciliation section tabs">
+        <span class="cra-workflow-label">Workspace view:</span>
+        <button type="button" data-cra-view="gains" aria-pressed="true">1. Capital Gains</button>
+        <button type="button" data-cra-view="positions" aria-pressed="false">2. Remaining ACB</button>
+        <button type="button" data-cra-view="dividends" aria-pressed="false">3. Foreign Dividends</button>
+        <button type="button" data-cra-view="readiness" aria-pressed="false">4. Tax Readiness</button>
+        <button type="button" data-cra-view="all" aria-pressed="false" class="btn-secondary">Show All Sections</button>
+        <button type="button" data-cra-jump="t1" class="cra-jump-primary">5. Open T1 Preparation →</button>
+      </nav>
     </section>
 
-    <section class="card">
+    <section class="card" id="cra-gains-card">
       <h2>Annual Realized Capital Gains &amp; Corporate Actions</h2>
       <div class="table-wrap">
         <table id="cra-gains-table">
           <thead>
-  <tr>
-    <th>Date</th>
-    <th>Source</th>
-    <th>Symbol</th>
-    <th>Description</th>
-    <th>Action</th>
-    <th class="num">QTY</th>
-    <th class="num">Price</th>
-    <th class="num">Proceeds</th>
-    <th class="num">Comm</th>
-    <th class="num">ACB</th>
-    <th class="num">Gain/Loss</th>
-    <th class="num">ACB CAD</th>
-    <th class="num">Gain/Loss CAD</th>
-    <th>CCY</th>
-    <th class="num">FX Rate</th>
-  </tr>
-</thead>
+            <tr>
+              <th data-sort="date" class="sortable">Date</th>
+              <th data-sort="source" class="sortable">Source</th>
+              <th data-sort="account" class="sortable">Account</th>
+              <th data-sort="symbol" class="sortable">Symbol</th>
+              <th>Description</th>
+              <th>Action</th>
+              <th class="num">QTY</th>
+              <th class="num">Price</th>
+              <th class="num">Proceeds (Native)</th>
+              <th class="num">Comm (Native)</th>
+              <th class="num">ACB (Native)</th>
+              <th class="num">Gain/Loss (Native)</th>
+              <th data-sort="proceedsCad" class="num sortable">Proceeds CAD</th>
+              <th data-sort="acbCad" class="num sortable">ACB CAD</th>
+              <th data-sort="gainCad" class="num sortable">Gain/Loss CAD</th>
+              <th>CCY</th>
+              <th class="num">FX Rate</th>
+            </tr>
+          </thead>
           <tbody></tbody>
+          <tfoot id="cra-gains-tfoot"></tfoot>
         </table>
       </div>
     </section>

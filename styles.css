@@ -162,6 +162,152 @@ main {
   font-weight: 500;
 }
 
+.filters input[type="search"],
+.filters input[type="url"] {
+  min-width: 210px;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #e2e8f0;
+  background-color: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 8px;
+}
+
+.filters input[type="search"]:focus,
+.filters input[type="url"]:focus {
+  outline: none;
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.22);
+}
+
+.filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.btn-secondary {
+  background: #253449;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+}
+
+.btn-secondary:hover {
+  background: #334155;
+  border-color: #64748b;
+}
+
+.cra-gas-config {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  background: #162338;
+}
+
+.cra-gas-config summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.cra-gas-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  margin-top: 10px;
+}
+
+.cra-gas-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 360px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cra-gas-form input {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: #e2e8f0;
+  background: #0f172a;
+  border: 1px solid #475569;
+  border-radius: 6px;
+}
+
+.cra-gas-form button {
+  background: var(--primary);
+  color: #fff;
+}
+
+.cra-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cra-pill-ok {
+  background: #14532d;
+  color: #bbf7d0;
+  border: 1px solid #22c55e;
+}
+
+.cra-pill-warn {
+  background: #451a03;
+  color: #fde68a;
+  border: 1px solid #f59e0b;
+}
+
+.cra-workflow-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #334155;
+}
+
+.cra-workflow-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+  margin-right: 4px;
+}
+
+.cra-workflow-strip button {
+  background: #253449;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  font-size: 12px;
+  padding: 6px 11px;
+}
+
+.cra-workflow-strip button:hover {
+  background: #334155;
+  border-color: #75d4a2;
+}
+
+.cra-workflow-strip button.cra-jump-primary {
+  background: #14532d;
+  border-color: #75d4a2;
+  color: #f0fdf4;
+}
+
+.cra-workflow-strip button.cra-jump-primary:hover {
+  background: #166534;
+}
+
 button {
   padding: 8px 14px;
   font-size: 13px;
@@ -200,6 +346,55 @@ button {
   border-bottom: 2px solid #166534;
   text-transform: uppercase;
   white-space: nowrap;
+}
+
+#cra-gains-table thead th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+#cra-gains-table thead th.sortable:hover {
+  background: #166534;
+}
+
+#cra-gains-table thead th.sortable::after {
+  content: ' ⇅';
+  opacity: 0.45;
+  font-size: 11px;
+}
+
+#cra-gains-table thead th.sortable.is-sorted[data-sort-dir="asc"]::after {
+  content: ' ▲';
+  opacity: 1;
+}
+
+#cra-gains-table thead th.sortable.is-sorted[data-sort-dir="desc"]::after {
+  content: ' ▼';
+  opacity: 1;
+}
+
+#cra-gains-table tfoot th,
+#cra-gains-table tfoot td {
+  background: #162338;
+  color: #f8fafc;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 10px;
+  border-top: 2px solid #475569;
+  text-align: left;
+}
+
+#cra-gains-table tfoot td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#cra-gains-table tfoot td.positive {
+  color: #86efac;
+}
+
+#cra-gains-table tfoot td.negative {
+  color: #fca5a5;
 }
 
 #cra-gains-table thead th,
@@ -266,8 +461,8 @@ button {
 }
 
 .summary {
-  background: #f8fafc;
-  border: 1px solid var(--border);
+  background: #162338;
+  border: 1px solid #334155;
   border-radius: 8px;
   padding: 12px 14px;
 }
@@ -278,15 +473,31 @@ button {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-  color: #4b5563;
+  color: #94a3b8;
   margin-bottom: 5px;
 }
 
 .summary strong {
   display: block;
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 700;
-  color: #14532d;
+  color: #f0fdf4;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary strong.positive {
+  color: #86efac;
+}
+
+.summary strong.negative {
+  color: #fca5a5;
+}
+
+.summary .summary-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #cbd5e1;
 }
 
 /* ---------------- Table ---------------- */
@@ -1260,4 +1471,402 @@ td.empty {
 
 .port-dividend {
   white-space: nowrap;
+}
+
+/* Capital gains: Remaining Positions & Forecast UX */
+.capital-year-card > .cgy-nav button {
+  background: #253449;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 6px;
+}
+
+.capital-year-card > .cgy-nav button[aria-pressed="true"] {
+  background: #14532d;
+  color: #f8fafc;
+  border-color: #75d4a2;
+}
+
+#capital-positions-view .cgy-pos-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+#capital-positions-view .cgy-pos-header h3 {
+  margin: 0 0 4px;
+}
+
+#capital-positions-view .cgy-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+#capital-positions-view .cgy-checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+#capital-positions-view .cgy-table tfoot th,
+#capital-positions-view .cgy-table tfoot td {
+  background: #162338;
+  color: #f8fafc;
+  padding: 10px 12px;
+  border-top: 2px solid #475569;
+}
+
+#capital-year-review .cgy-qty-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#capital-year-review .cgy-qty-wrap button {
+  padding: 4px 8px;
+  font-size: 11px;
+  background: #253449;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+}
+
+#capital-year-review .cgy-plan-helper,
+#capital-year-review .cgy-plan-preview {
+  margin: 8px 0;
+  font-size: 12.5px;
+  color: #bbf7d0;
+}
+
+#capital-year-review .cgy-plan-preview {
+  font-weight: 600;
+  color: #fde68a;
+}
+
+/* T1 status filter bar & badges */
+#t1-preparation .t1-line-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+
+#t1-preparation .t1-line-filter-bar span {
+  font-size: 12px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+#t1-preparation .t1-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#t1-preparation .t1-badge-confirmed,
+#t1-preparation .t1-badge-na {
+  background: #14532d;
+  color: #bbf7d0;
+}
+
+#t1-preparation .t1-badge-entered {
+  background: #1e3a5f;
+  color: #bfdbfe;
+}
+
+#t1-preparation .t1-badge-review {
+  background: #5c1a1a;
+  color: #fecaca;
+}
+
+#t1-preparation .t1-badge-unanswered {
+  background: #334155;
+  color: #cbd5e1;
+}
+
+/* Focused Investment Worksheets view & GPS guide */
+.cra-section-collapsed {
+  display: none !important;
+}
+
+.cra-workflow-strip button[aria-pressed="true"] {
+  background: #14532d;
+  border-color: #75d4a2;
+  color: #f0fdf4;
+  font-weight: 700;
+}
+
+.cra-next-guide,
+#t1-preparation .t1-next-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 10px 0 14px;
+  padding: 10px 14px;
+  background: #132a3e;
+  border: 1px solid #3b82f6;
+  border-left: 4px solid #60a5fa;
+  border-radius: 7px;
+  font-size: 13px;
+  color: #e2e8f0;
+}
+
+#t1-preparation .t1-next-banner.t1-next-ready {
+  background: #122e22;
+  border-color: #22c55e;
+  border-left-color: #4ade80;
+}
+
+.cra-guide-link {
+  background: #1e3a5f;
+  color: #dbeafe;
+  border: 1px solid #60a5fa;
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 5px;
+}
+
+.cra-guide-link:hover {
+  background: #2563eb;
+  color: #fff;
+}
+
+/* Collapsible scope/rules help toggles */
+.tr-help-toggle,
+#t1-preparation .t1-help-toggle {
+  margin: 8px 0 12px;
+  padding: 6px 10px;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  background: #162338;
+  font-size: 12.5px;
+}
+
+.tr-help-toggle summary,
+#t1-preparation .t1-help-toggle summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #93c5fd;
+}
+
+.tr-help-toggle p,
+#t1-preparation .t1-help-toggle p {
+  margin: 6px 0 2px;
+  color: #cbd5e1;
+}
+
+/* T1 slim header & More/Backup drawer */
+#t1-preparation .t1-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 10px;
+}
+
+#t1-preparation .t1-header-row h2 {
+  margin: 0;
+  border-bottom: 0;
+  padding-bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#t1-preparation .t1-primary-actions,
+#t1-preparation .t1-utility-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 12px;
+}
+
+#t1-preparation .t1-utility-row {
+  margin-bottom: 10px;
+}
+
+#t1-preparation .t1-more-menu {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  background: #162338;
+}
+
+#t1-preparation .t1-more-menu summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e2e8f0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#t1-preparation .t1-more-body {
+  margin-top: 10px;
+}
+
+/* Grouped Step 1 tabs */
+#t1-preparation .t1-inv-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 14px;
+  padding: 10px 12px;
+  background: #162338;
+  border: 1px solid #334155;
+  border-radius: 8px;
+}
+
+#t1-preparation .t1-inv-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+#t1-preparation .t1-inv-group .t1-controls {
+  margin: 0;
+}
+
+#t1-preparation .t1-inv-group-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+  min-width: 175px;
+}
+
+/* Step 2 Calculator Switcher & T2209/T2036 4-Step Tabular Layout */
+#t1-preparation .t1-calc-switcher {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 2px solid #334155;
+}
+
+#t1-preparation .ft25-step {
+  margin: 12px 0;
+  padding: 0;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  background: #162338;
+  overflow: hidden;
+}
+
+#t1-preparation .ft25-step > summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  background: #1e293b;
+  font-weight: 700;
+  color: #f1f5f9;
+  cursor: pointer;
+}
+
+#t1-preparation .ft25-step[open] > summary {
+  border-bottom: 1px solid #334155;
+}
+
+#t1-preparation .ft25-step-body {
+  padding: 12px 14px;
+}
+
+#t1-preparation .ft25-step-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#t1-preparation .ft25-step-badge.is-ready {
+  background: #14532d;
+  color: #bbf7d0;
+  border: 1px solid #22c55e;
+}
+
+#t1-preparation .ft25-step-badge.is-pending {
+  background: #451a03;
+  color: #fde68a;
+  border: 1px solid #f59e0b;
+}
+
+#t1-preparation .ft25-input-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px 16px;
+  margin: 10px 0;
+}
+
+#t1-preparation .ft25-input-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+#t1-preparation .ft25-input-grid input {
+  margin-left: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#t1-preparation .ft25-provisional-box {
+  margin: 10px 0 14px;
+  padding: 10px 12px;
+  border: 1px dashed #64748b;
+  border-radius: 6px;
+  background: #132033;
+}
+
+#t1-preparation .ft25-country-table input {
+  min-width: 110px;
+  max-width: 170px;
+  margin-bottom: 0;
+}
+
+#t1-preparation .ft25-ref-row td {
+  background: #132033 !important;
+  padding-top: 6px;
+  padding-bottom: 10px;
+}
+
+#t1-preparation .ft25-ref-row textarea {
+  width: 100%;
+  min-height: 44px;
+  margin: 4px 0 0;
+  box-sizing: border-box;
+}
+
+#t1-preparation .ft25-results-table th.num,
+#t1-preparation .ft25-results-table td.num,
+#t1-preparation .ft25-panel th.num,
+#t1-preparation .ft25-panel td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#t1-preparation .ft25-results-table tfoot th,
+#t1-preparation .ft25-results-table tfoot td {
+  background: #14532d;
+  color: #f8fafc;
+  font-weight: 700;
+  border-top: 2px solid #75d4a2;
 }

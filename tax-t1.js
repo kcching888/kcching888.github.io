@@ -739,7 +739,7 @@ function foreign25Summary(d){
  for(const c of f.countries){
   if(!c.country.trim()||!c.reference.trim())block('Each country needs a name and source/eligibility/deduction reference.');
   const isHongKong=/HONG KONG/i.test(c.country||'');
-  const net=get(c.netBefore,c.country+' net income before20(11)/(12)'),tax=get(c.taxBefore,c.country+' reviewed eligible tax before20(11)/(12)'),d11=get(c.d11,c.country+' reviewed20(11) deductible tax'),d12=get((c.d12??0)+(isHongKong?(f.proposed2012??0):0),c.country+' selected reviewed20(12) deduction');
+  const net=get(c.netBefore,c.country+' net income before20(11)/(12)'),tax=get(c.taxBefore,c.country+' reviewed eligible tax before20(11)/(12)'),d11=get(c.d11,c.country+' reviewed20(11) deductible tax'),d12=get(c.d12,c.country+' selected reviewed20(12) deduction (the row value is the only source; the Proposed field is never added)');
   if(d11+d12>tax)block(c.country+': deductions exceed the reviewed eligible foreign-tax budget.');
   const line1=Math.max(0,tax-d11-d12),foreign=Math.min(Math.max(0,net-d11-d12),den),line2=den>0?ratio(foreign,basic,den):0;
   const line3=Math.min(line1,line2,federalCap),p3=Math.max(0,line1-line3),p4=den>0?ratio(foreign,abTax,den):0,p5=Math.min(p3,p4,abTax);
@@ -752,19 +752,54 @@ function foreign25Summary(d){
 }
 function planForeign25(d,provincialOnly=false){const r=foreign25Summary(d);if(r.blockers.length)throw Error(r.blockers.join('; '));const next=JSON.parse(JSON.stringify(d));next.foreignTax=next.foreignTax||freshForeign25();if(provincialOnly)next.foreignTax.provincial={amount:r.alberta,basis:foreign25Basis(d)};else{for(const [c,amount] of Object.entries({'40500':r.federal,'23200':r.total23200}))next.lines[c]={...emptyLine(),...(next.lines[c]||{}),amount,status:'ENTERED',source:'Reviewed T2209 / foreign-tax deduction worksheet (complete line)',basisHash:'',componentHash:''};const basis=foreign25Basis(next);next.lines['40500'].basisHash=basis;next.lines['23200'].basisHash=basis;}validateDraft(next);return next;}
 
-const PROVISIONAL_TAX_2025 = {
-  federal: {
-    brackets: [[57375,0.15],[114750,0.205],[177882,0.26],[253414,0.29],[Infinity,0.33]],
-    bpa: 16129,
-    creditRate: 0.145,
-    employmentAmount: 1471
-  },
-  alberta: {
-    brackets: [[60000,0.08],[151234,0.10],[181481,0.12],[241974,0.13],[362961,0.14],[Infinity,0.15]],
-    bpa: 22323,
-    creditRate: 0.08
+const PROVISIONAL_EXTRA_CREDIT_LINES = ['31200','30300','32300','32400','32600','33200'];
+
+let taxParams = null;
+
+function taxParamsEngine(p) {
+  const caps = (rows) => rows.map(([cap, rate]) => [cap === null ? Infinity : cap, rate]);
+  return {
+    federal: { brackets: caps(p.federal.brackets), bpa: p.federal.bpa, creditRate: p.federal.creditRate, employmentAmount: p.federal.employmentAmount },
+    alberta: { brackets: caps(p.alberta.brackets), bpa: p.alberta.bpa, creditRate: p.alberta.creditRate }
+  };
+}
+
+function provisionalParams(d) {
+  if (!taxParams || taxParams.year !== d.year) {
+    throw Error('Tax parameters for ' + d.year + ' are not loaded. Press "Load tax parameters" first.');
   }
-};
+  return taxParamsEngine(taxParams);
+}
+
+async function loadTaxParameters(refresh) {
+  if (busy) return;
+  busy = true;
+  message = refresh ? 'Refreshing tax parameters from CRA / Alberta…' : 'Loading tax parameters…';
+  render();
+  try {
+    const res = await request(refresh ? 'refreshTaxParameters' : 'getTaxParameters');
+    taxParams = res.params;
+    message = 'Tax parameters ' + res.params.year + ' loaded (' + res.params.status + ').' +
+      (res.changes && res.changes.length ? ' ' + res.changes.length + ' value(s) changed in the Tax_Parameters sheet; review them and set Status to APPROVED.' : '') +
+      (res.warnings && res.warnings.length ? ' Warnings: ' + res.warnings.join(' | ') : '');
+  } catch (err) {
+    message = err.message;
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+function taxParamsStatusHtml() {
+  const ok = taxParams && taxParams.year === draft.year;
+  return '<p>' + (ok
+    ? 'Tax parameters ' + taxParams.year + ': ' + esc(taxParams.status) + (taxParams.updatedAt ? ' · ' + esc(taxParams.updatedAt) : '')
+    : ft25Badge(false, 'Tax parameters for ' + draft.year + ' are not loaded')) + '</p>' +
+    '<button type="button" data-ft25-action="load-tax-params">Load tax parameters</button>' +
+    '<button type="button" data-ft25-action="refresh-tax-params">Refresh from CRA / Alberta (updates sheet)</button>';
+}
+
+
 
 function provisionalTaxFromBrackets(income, brackets) {
   let remaining = Math.max(0, Math.round(income * 100) / 100);
@@ -799,11 +834,20 @@ function provisional2025Return(d, d12) {
   const d11 = hongKong.d11 ?? 0;
   const abDividendCredit = foreignTax.provisionalAbDividendCredit ?? 0;
 
+  const otherForeignDeductions = (foreignTax.countries || [])
+    .filter((c) => c !== hongKong)
+    .reduce((sum, c) => sum + (c.d11 ?? 0) + (c.d12 ?? 0), 0);
+
   const netIncome =
     line('15000')
+    - line('20700')
+    - line('21200')
     - line('22100')
     - line('22215')
     - line('22900')
+    - (foreignTax.other23200 ?? 0)
+    - otherForeignDeductions
+    - d11
     - d12
     - line('24900')
     - line('25000')
@@ -812,17 +856,27 @@ function provisional2025Return(d, d12) {
   const adjustedIncome = netIncome;
   const taxableIncome = adjustedIncome;
 
-  const federal = PROVISIONAL_TAX_2025.federal;
-  const alberta = PROVISIONAL_TAX_2025.alberta;
+const taxP = provisionalParams(d);
+const federal = taxP.federal;
+const alberta = taxP.alberta;
+
 
   const employmentAmount = Math.min(
     federal.employmentAmount,
     line('10100')
   );
 
+  const extraCreditBase = PROVISIONAL_EXTRA_CREDIT_LINES
+    .reduce((sum, code) => sum + line(code), 0);
+
   const federalCredits =
-    (federal.bpa + line('30800') + employmentAmount) * federal.creditRate
-    + line('40425');
+    (federal.bpa + line('30800') + employmentAmount + extraCreditBase) * federal.creditRate
+    + line('40425')
+    + line('34900');
+
+  const albertaCredits =
+    (alberta.bpa + line('30800') + extraCreditBase) * alberta.creditRate
+    + abDividendCredit;
 
   const federalTax = provisionalTaxFromBrackets(
     taxableIncome,
@@ -831,9 +885,7 @@ function provisional2025Return(d, d12) {
 
   const tax42900 = Math.max(0, federalTax - federalCredits);
 
-  const albertaCredits =
-    (alberta.bpa + line('30800')) * alberta.creditRate
-    + abDividendCredit;
+
 
   const albertaTax = provisionalTaxFromBrackets(
     taxableIncome,
@@ -881,6 +933,7 @@ function provisional2025Return(d, d12) {
 
   return {
   d12: round2(d12),
+  extraCreditBase: round2(extraCreditBase),
   netIncome: round2(netIncome),
   adjustedIncome: round2(adjustedIncome),
   taxableIncome: round2(taxableIncome),
@@ -900,7 +953,7 @@ function provisional2025Optimize2012(d) {
     (c) => /HONG KONG/i.test(c.country || '')
   );
 
-  const maxD12 = Math.max(0, hongKong?.taxBefore ?? 0);
+  const maxD12 = Math.max(0, (hongKong?.taxBefore ?? 0) - (hongKong?.d11 ?? 0));
   const maxCents = Math.round(maxD12 * 100);
 
   let best = provisional2025Return(d, 0);
@@ -940,11 +993,7 @@ function prefillForeignReturnInputs(d) {
   const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
   const foreignTax = d.foreignTax || freshForeign25();
 
-  const proposed2012 =
-    foreignTax.proposed2012 === null ||
-    foreignTax.proposed2012 === undefined
-      ? 0
-      : foreignTax.proposed2012;
+  const proposed2012 = ft25SelectedHongKong12(foreignTax);
 
   const result = provisional2025Return(d, proposed2012);
 
@@ -981,16 +1030,61 @@ next.foreignTax.prefilledReturnInputs = {
   };
 }
 
-const API={LINES,blank,parseMoney,hash,validateDraft,resolveSettings,investmentCandidates,componentHash,staleComponents,statusOf,refundSuggestions,refundBasis,SLIP_BOXES,migrateInvestment,validateInvestment,activeSlips,investmentSummary,investmentBasis,rowKey,hsbcRowAllowed,employmentSummary,employmentBasis,validateDispositions,activeDispositions,dispositionStructuralIssues,dispositionIssues,dispositionGain,dispositionSummary,capitalImportKey,matchingCapitalSales,validateBenefits,benefitsSummary,benefitsBasis,withholdingBasis,freshSchedule3,scheduleState,validateSchedule3,scheduleCandidates,scheduleRowIssues,scheduleRowGain,scheduleSummary,scheduleBasis,planT5008FilingSelection,t3OtherIncomeBasis,t3OtherIncomeSummary,planT3OtherIncome,freshForms5,forms5State,validateForms5,form5Basis,form5Summary,planForm5,freshForeign25,validateForeign25,foreign25Basis,foreign25Summary,planForeign25};
+
+function ft25SelectedHongKong12(f){
+  const hk=(f.countries||[]).find((c)=>/HONG KONG/i.test(c.country||''));
+  if(hk&&typeof hk.d12==='number'&&Number.isFinite(hk.d12))return hk.d12;
+  return typeof f.proposed2012==='number'&&Number.isFinite(f.proposed2012)?f.proposed2012:0;
+}
+const FT25_DEDUCTION_LINES=['20700','21200','22100','22215','22900'];
+const FT25_NOTE3_LINES=['24900','25000','25300'];
+function ft25Cents(v){return typeof v==='number'&&Number.isFinite(v)?Math.round(v*100):null;}
+function ft25Line(d,code){const l=d.lines&&d.lines[code];if(l&&l.status==='NA')return {ok:true,cents:0,status:'NA'};if(l&&typeof l.amount==='number'&&Number.isFinite(l.amount)&&['ENTERED','CONFIRMED'].includes(l.status))return {ok:true,cents:Math.round(l.amount*100),status:l.status};return {ok:false,cents:null,status:l?l.status:'UNANSWERED'};}
+function foreign25Check(d){
+ const f=d.foreignTax||freshForeign25(),out={countries:[],issues:[],other:null,total23200:null,current23200:null,state:'NOT_SET',formula:'',proposedConflict:null};
+ let ded=0,complete=true;
+ for(const c of f.countries){const tax=ft25Cents(c.taxBefore),d11=ft25Cents(c.d11),d12=ft25Cents(c.d12);
+  if(tax===null||d11===null||d12===null){complete=false;out.issues.push((c.country||'Country')+': enter eligible tax and explicit 0 for 20(11)/20(12).');out.countries.push({country:c.country,tax:null,d11:null,d12:null,remaining:null,over:false});continue;}
+  const over=d11+d12>tax;if(over)out.issues.push(c.country+': 20(11)+20(12) exceeds the eligible tax.');
+  ded+=d11+d12;out.countries.push({country:c.country,tax:tax/100,d11:d11/100,d12:d12/100,remaining:Math.max(0,tax-d11-d12)/100,over});}
+ const other=ft25Cents(f.other23200);if(other===null){complete=false;out.issues.push('Enter other non-foreign 23200 deductions (0 if none).');}
+ out.other=other===null?null:other/100;
+ if(complete&&f.mode==='CALC'){const tot=ded+other;out.total23200=tot/100;out.formula='20(11) + 20(12) of all country rows '+(ded/100).toFixed(2)+' + other non-foreign '+(other/100).toFixed(2)+' = '+(tot/100).toFixed(2);}
+ const hk=f.countries.find(c=>/HONG KONG/i.test(c.country||''));
+ if(hk&&typeof f.proposed2012==='number'&&f.proposed2012>0&&ft25Cents(hk.d12)!==ft25Cents(f.proposed2012))out.proposedConflict={row:hk.d12,proposed:f.proposed2012};
+ const cur=d.lines&&d.lines['23200'];out.current23200=cur&&typeof cur.amount==='number'?cur.amount:null;
+ if(out.current23200===null)out.state='NOT_SET';else if(out.total23200===null)out.state='UNKNOWN';else out.state=Math.round(out.current23200*100)===Math.round(out.total23200*100)?'MATCH':'DIFFERENT';
+ return out;
+}
+function foreign25NetIncome(d){
+ const f=d.foreignTax||freshForeign25(),issues=[],rows=[],name=Object.fromEntries(LINES.map(l=>[l[0],l[1]]));
+ const t=ft25Line(d,'15000');if(!t.ok)issues.push('Line 15000 (total income) is unanswered; apply the reviewed total first.');
+ let ded=0;for(const c of FT25_DEDUCTION_LINES){const x=ft25Line(d,c);rows.push({line:c,label:name[c]||c,amount:x.ok?x.cents/100:null,status:x.status});if(x.ok)ded+=x.cents;else issues.push('Line '+c+' ('+(name[c]||c)+') is unanswered; enter or confirm 0.');}
+ let fx=0,fxOk=true;for(const c of f.countries){const a=ft25Cents(c.d11),b=ft25Cents(c.d12);if(a===null||b===null){fxOk=false;issues.push((c.country||'Country')+': enter explicit 0 for 20(11)/20(12).');}else fx+=a+b;}
+ const other=ft25Cents(f.other23200);if(other===null)issues.push('Enter other non-foreign 23200 deductions (0 if none).');
+ const ded23200=fxOk&&other!==null?fx+other:null;
+ rows.push({line:'23200',label:'Other deductions = 20(11) + 20(12) + other non-foreign (this worksheet)',amount:ded23200===null?null:ded23200/100,status:'WORKSHEET'});
+ let proposed23600=null,note3=null;
+ if(t.ok&&ded23200!==null){proposed23600=t.cents-ded-ded23200;}
+ const n3=[];let n3c=0,n3ok=true;for(const c of FT25_NOTE3_LINES){const x=ft25Line(d,c);n3.push({line:c,label:name[c]||c,amount:x.ok?x.cents/100:null,status:x.status});if(x.ok)n3c+=x.cents;else{n3ok=false;issues.push('Line '+c+' ('+(name[c]||c)+') is unanswered; it reduces note-3 net income. Confirm 0 if none.');}}
+ if(proposed23600!==null&&n3ok)note3=proposed23600-n3c;
+ if(proposed23600!==null&&proposed23600<0)issues.push('Proposed net income is negative; use reviewed external results.');
+ const cur=d.lines&&d.lines['23600'];
+ return {rows,note3Rows:n3,issues:[...new Set(issues)],total15000:t.ok?t.cents/100:null,proposed23600:proposed23600===null?null:proposed23600/100,note3:note3===null?null:note3/100,current23600:cur&&typeof cur.amount==='number'?cur.amount:null,worksheetNetIncome:typeof f.netIncome==='number'?f.netIncome:null};
+}
+const API={LINES,blank,parseMoney,hash,validateDraft,resolveSettings,investmentCandidates,componentHash,staleComponents,statusOf,refundSuggestions,refundBasis,SLIP_BOXES,migrateInvestment,validateInvestment,activeSlips,investmentSummary,investmentBasis,rowKey,hsbcRowAllowed,employmentSummary,employmentBasis,validateDispositions,activeDispositions,dispositionStructuralIssues,dispositionIssues,dispositionGain,dispositionSummary,capitalImportKey,matchingCapitalSales,validateBenefits,benefitsSummary,benefitsBasis,withholdingBasis,freshSchedule3,scheduleState,validateSchedule3,scheduleCandidates,scheduleRowIssues,scheduleRowGain,scheduleSummary,scheduleBasis,planT5008FilingSelection,t3OtherIncomeBasis,t3OtherIncomeSummary,planT3OtherIncome,freshForms5,forms5State,validateForms5,form5Basis,form5Summary,planForm5,freshForeign25,validateForeign25,foreign25Basis,foreign25Summary,planForeign25,foreign25Check,foreign25NetIncome,provisional2025Return,provisional2025Optimize2012,prefillForeignReturnInputs};
 if(typeof module!=='undefined'&&module.exports){module.exports=API;return;}
 
 let draft=blank(),revision=0,dirty=false,token,host,snapshot=null,candidates,busy=false,message='Draft not yet saved. Financial data is not stored in browser localStorage.';
 let rememberToken=false;
 let autoLoadAttempted=false;
+let lineFilter='ALL';
+let step2CalcView='none';
+const ft25OpenSteps=new Set(['A','B','C','D']);
 const TOKEN_STORAGE_PREFIX='t1WriteToken:';
 
 function backendUrl(){
-  return snapshot?.url||localStorage.getItem('ibkrgasurl')||'';
+  return snapshot?.url||localStorage.getItem('ibkr_gas_url')||'';
 }
 
 function tokenKey(){
@@ -1037,15 +1131,29 @@ async function autoLoadServerDraft(){
     autoLoadAttempted=false;
     message=err.message;
     render();
-  }finally{
-    busy=false;
-  }
+  }finally{ busy=false; loadTaxParameters(false); }
 }
 function touch(){dirty=true;}
 function refreshSuggestions(){snapshot=typeof window.getT1InvestmentSnapshot==='function'?window.getT1InvestmentSnapshot():null;candidates=investmentCandidates(snapshot,draft);}
 function warnings(){const out=[];out.push(...benefitsSummary(draft).blockers);if(draft.schedule3)out.push(...scheduleSummary(draft,snapshot).blockers);const emp=employmentSummary(draft);out.push(...emp.blockers);if((draft.dispositions||[]).length){const cap=dispositionSummary(draft,snapshot);out.push(...cap.blockers);if(cap.rows.some(x=>x.record.classification==='INCOME'))out.push('T5008 income-account transactions require separate reporting and are excluded from capital subtotals.');}if((draft.slips||[]).length||draft.contributions.some(c=>c.included)){const x=investmentSummary(draft,candidates,!!snapshot);out.push(...x.blockers);out.push(...x.notices);for(const c of ['12000','12100'])if(Number.isFinite(draft.lines[c]?.amount)&&Math.abs(draft.lines[c].amount-x.totals[c])>.005)out.push('Line '+c+' differs from the proposed investment summary; review/apply or document the independently supported amount. No overwrite was made.');}if(!draft.profileConfirmed||!draft.provinceConfirmed||!draft.province)out.push('Confirm taxpayer, province and residency profile.');if(draft.year!==2025)out.push('Verify all lines against this year’s return. Only the listed ordinary Schedule 3 calculation is enabled for supported years; other tax/credit calculations remain manual.');if(!draft.otherLinesReviewed)out.push('Review other applicable T1 lines/schedules; the listed lines are not the complete return.');if(snapshot?.capitalError)out.push('Existing capital calculation error: '+snapshot.capitalError);if(snapshot?.dividendError)out.push('Existing dividend calculation error: '+snapshot.dividendError);const missing=LINES.filter(([c])=>!['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot)));if(missing.length)out.push(missing.length+' listed lines are unanswered, unconfirmed or need re-review.');if(staleComponents(draft,candidates,!!snapshot).length)out.push('An accepted HSBC component changed or cannot currently be checked. Refresh/review it.');for(const c of ['12700','43500','48200','48400','48500'])if((draft.lines[c]?.amount??0)<0)out.push('Line '+c+' requires a non-negative amount; review the supporting calculation.');const f=refundSuggestions(draft);if(f&&['48400','48500'].some(c=>draft.lines[c]?.amount!==null&&Math.abs(draft.lines[c].amount-f[c])>.005))out.push('Entered refund/balance differs from confirmed payable/credits arithmetic.');return out;}
 function helper(code){return ({'12000':'Canadian taxable dividend amount, not cash received. Foreign dividends do not go here.','12100':'Include all relevant interest and foreign investment income. HSBC candidates need income-character verification. Do not duplicate IBKR slip amounts.','12600':'Net amount from the rental schedule, not gross rent.','12700':'Use the Schedule 3 tab to review selected dispositions and slip gains, current-year losses and the supported inclusion rate. Prior-year net capital loss claims remain separate at 25300. Special cases require external schedules.','15000':'Review the live arithmetic below the amount, include any unlisted income in the supporting total-income panel, and explicitly apply the reviewed complete total.','22100':'Enter eligible expenses from supporting records; no automatic fee deduction is made.','22215':'Use the applicable CPP/QPP schedule; not the entire CPP contribution.','23600':'Use the complete net-income calculation, including applicable deductions/repayments not shown here.','25300':'Enter the supported claim, not your entire loss carryforward balance.','26000':'Use the complete taxable-income calculation.','30000':'Year- and income-dependent; no fixed personal amount is hard-coded.','31260':'Year-dependent employment amount; not simply all employment income.','33200':'Use the applicable medical-expense worksheet and thresholds.','35000':'This is not a straight sum of personal/expense face amounts. Enter the schedule/software result.','40425':'Canadian dividend tax credit from the applicable slip/schedule.','40500':'Use the allowable foreign-tax-credit calculation, not simply total withholding.','41500':'Verify this line’s applicability and label for the selected year.','42000':'Enter the federal-tax schedule/software result. No bracket engine is included.','42800':'Enter the province-specific schedule/software result.','43500':'Enter total payable from the complete return, not only federal plus provincial tax.','43700':'Canadian income tax deducted; do not insert foreign dividend withholding.','48200':'Total credits from the complete return; includes payments/credits beyond the lines shown here.'})[code]||'Enter the applicable amount from the tax slip, supporting schedule or tax software. Zero / not applicable must be explicitly confirmed.';}
-function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
+function statusBadge(s){
+ const cls=s==='CONFIRMED'?'confirmed':s==='NA'?'na':s==='ENTERED'?'entered':s==='NEEDS_REVIEW'?'review':'unanswered';
+ const label=s==='NA'?'ZERO / N/A':s.replace(/_/g,' ');
+ return `<span class="t1-badge t1-badge-${cls}">${esc(label)}</span>`;
+}
+function matchesLineFilter(s){
+ if(lineFilter==='ATTN')return s==='UNANSWERED'||s==='NEEDS_REVIEW';
+ if(lineFilter==='ENTERED')return s==='ENTERED';
+ if(lineFilter==='DONE')return s==='CONFIRMED'||s==='NA';
+ return true;
+}
+function lineFilterBar(rows){
+ const counts={ALL:rows.length,ATTN:0,ENTERED:0,DONE:0};
+ for(const [c] of rows){const s=statusOf(draft,c,candidates,!!snapshot,snapshot);if(s==='UNANSWERED'||s==='NEEDS_REVIEW')counts.ATTN++;else if(s==='ENTERED')counts.ENTERED++;else counts.DONE++;}
+ return `<div class="t1-line-filter-bar"><span>Filter lines:</span>${[['ALL','All ('+counts.ALL+')'],['ATTN','Needs attention ('+counts.ATTN+')'],['ENTERED','Entered ('+counts.ENTERED+')'],['DONE','Confirmed / N/A ('+counts.DONE+')']].map(([k,t])=>`<button type="button" data-action="line-filter" data-filter="${k}" aria-pressed="${lineFilter===k}">${esc(t)}</button>`).join('')}</div>`;
+}
+function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
 
 let slipEditor=null,slipEditorDirty=false;
 function freshSlip(type){return {id:'slip:'+Date.now()+':'+Math.random().toString(36).slice(2,9),type,issuer:'',account:'',reference:'',state:'ORIGINAL',replaces:'',included:true,confirmed:false,cadConfirmed:false,ownershipConfirmed:false,otherBoxesReviewed:false,boxes:Object.fromEntries(Object.keys(SLIP_BOXES[type]).map(k=>[k,null])),note:''};}
@@ -1691,7 +1799,7 @@ function forms5UI(){
   if(f.mode==='NONE')body+='<p>This explicitly replaces the affected lines with zero after approval. No missing input is inferred as zero.</p>';
   body+=`<label><input type="checkbox" data-f5-key="${key}" data-f5-field="scope" ${f.scope?'checked':''}> I verified eligibility and records; the displayed BASIC restrictions all apply, or I have completed the correct official schedules externally. This is not a tax-compliance certification.</label><label><input type="checkbox" data-f5-key="${key}" data-f5-field="reviewed" ${f.reviewed?'checked':''}> I reviewed these inputs/results for this taxpayer and tax year.</label>`;
  }
- return `<section class="t1-supporting-forms"><h3>Supporting forms and total income</h3><nav class="t1-controls">${Object.entries(titles).map(([k,t])=>`<button type="button" data-f5-action="open" data-name="${k}" aria-pressed="${key===k}">${esc(t)}</button>`).join('')}</nav><h4>${esc(titles[key])}</h4><p>Supporting worksheets, NOT complete reproductions of the official forms. Read scope restrictions before using any result. Unsupported cases require reviewed official-form/software results.</p>${body}<label>Evidence / form references / unlisted income details<textarea maxlength="6000" data-f5-key="${key}" data-f5-field="note">${esc(note)}</textarea></label><div>${r.steps.map(t=>`<div>${esc(t)}</div>`).join('')}</div><ul>${Object.entries(r.results).map(([c,v])=>`<li>Proposed ${c}: ${fmt(v)} CAD; current line: ${fmt(draft.lines[c]?.amount)} CAD.</li>`).join('')}${r.blockers.map(t=>`<li>${esc(t)}</li>`).join('')}</ul><button type="button" data-f5-action="apply" data-name="${key}" ${r.blockers.length?'disabled':''}>Apply reviewed result(s) to T1 draft</button><p>Approval replaces the WHOLE affected line(s), preserves notes and marks ENTERED. It does not add to existing totals, confirm the lines or save to Sheets automatically.</p></section>`;
+ return `<section class="t1-supporting-forms"><h3>${esc(titles[key])}</h3><details class="t1-help-toggle"><summary>? Scope &amp; form rules</summary><p>Supporting worksheets, NOT complete reproductions of the official forms. Read scope restrictions before using any result. Unsupported cases require reviewed official-form/software results.</p></details>${body}<label>Evidence / form references / unlisted income details<textarea maxlength="6000" data-f5-key="${key}" data-f5-field="note">${esc(note)}</textarea></label><div>${r.steps.map(t=>`<div>${esc(t)}</div>`).join('')}</div><ul>${Object.entries(r.results).map(([c,v])=>`<li>Proposed ${c}: ${fmt(v)} CAD; current line: ${fmt(draft.lines[c]?.amount)} CAD.</li>`).join('')}${r.blockers.map(t=>`<li>${esc(t)}</li>`).join('')}</ul><button type="button" data-f5-action="apply" data-name="${key}" ${r.blockers.length?'disabled':''}>Apply reviewed result(s) to T1 draft</button><p><small>Approval replaces the WHOLE affected line(s), preserves notes and marks ENTERED. It does not add to existing totals, confirm the lines or save to Sheets automatically.</small></p></section>`;
 }
 function income15000Details(){
  const r=form5Summary(draft,'income',snapshot);
@@ -1707,7 +1815,7 @@ function installForms5Events(){
  host.addEventListener('click',e=>{const b=e.target.closest('button[data-f5-action]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();if(busy)return;try{
   if(slipEditorDirty||dispositionDirty)throw Error('Save/cancel the open slip/transaction editor first.');
   const a=b.dataset.f5Action,key=b.dataset.name;
-  if(a==='open'){if(!['cpp','rental','employment','income'].includes(key))throw Error('Invalid form.');forms5Tab=key;draft.step=2;touch();render();host.querySelector('.t1-supporting-forms')?.scrollIntoView?.({block:'start'});return;}
+  if(a==='open'){if(!['cpp','rental','employment','income'].includes(key))throw Error('Invalid form.');forms5Tab=key;step2CalcView=key;draft.step=2;touch();render();host.querySelector('.t1-supporting-forms,.t1-calc-switcher')?.scrollIntoView?.({block:'start'});return;}
   if(a==='add-property'){const f=ensure();if(f.rental.properties.length>=25)throw Error('Maximum25 supporting properties.');f.rental.properties.push({id:'property:'+Date.now()+':'+Math.random().toString(36).slice(2,8),label:'',included:true,...Object.fromEntries(F5_RENT.map(k=>[k,null]))});f.rental.reviewed=false;f.rental.scope=false;touch();}
   if(a==='remove-property'){if(!confirm('Remove this supporting property? Previously applied T1 amounts are not automatically replaced.'))return;const f=ensure();f.rental.properties.splice(Number(b.dataset.index),1);f.rental.reviewed=false;f.rental.scope=false;touch();}
   if(a==='apply'){if(!['cpp','rental','employment','income'].includes(key))throw Error('Invalid form.');const r=form5Summary(draft,key,snapshot),next=planForm5(draft,key,snapshot);const prompt=['REPLACE WHOLE T1 lines with these reviewed '+key+' results?',...Object.entries(r.results).map(([c,v])=>c+': '+fmt(draft.lines[c]?.amount)+' -> '+fmt(v)+' CAD'),...r.steps,'Other applicable amounts may exist. Cancel if these are incomplete whole-line totals. Notes kept; status ENTERED, not CONFIRMED. No Sheets save or filing is performed.'];if(!confirm(prompt.join('\n')))return;draft=next;touch();message='Supporting '+key+' results applied as ENTERED. Review and save draft to Sheets.';}
@@ -1775,89 +1883,226 @@ function planT776ForeignTransfer(d){
  return {draft:next,groups:[...groups.values()]};
 }
 
-function foreign25UI(){
- const f=draft.foreignTax||freshForeign25(),r=foreign25Summary(draft),money=(field,label)=>`<label>${esc(label)} CAD<input inputmode="decimal" data-ft25-field="${field}" value="${esc(f[field]??'')}"></label>`;
- const fields={netIncome:'T2209 adjusted net income — note3, AFTER the selected deductions (not automatically23600)',tax42900:'T1 line42900 basic federal tax AFTER the selected deductions',dividend40425:'Federal dividend tax credit40425',ab63:'AB428 line63 AFTER the selected deductions',ab68:'AB428 line68 AFTER the selected deductions',other23200:'Other23200 deductions EXCLUDING the foreign tax listed below'};
- return `<section id="foreign-tax-v2"><h3>T2209 / T2036 — Alberta2025</h3><p>Amounts are CAD, reviewed and already converted. One row per country; retain source/account details in references. No FX-rate fetching or automatic eligibility/treaty determination. This worksheet is saved with this taxpayer/year draft, not shared browser local storage.</p>
- <label>Method<select data-ft25-field="mode">${[['CALC','Calculate non-business credits from reviewed inputs'],['EXTERNAL','Reviewed official-form/software results'],['NONE','Explicit no foreign credit/deduction']].map(([v,t])=>`<option value="${v}" ${f.mode===v?'selected':''}>${t}</option>`).join('')}</select></label>
- ${f.mode==='CALC'?`<p>Supported: full-year Canadian/Alberta resident, non-business foreign income only; no minimum tax, T2203 multi-jurisdiction allocation, surtax, Quebec/First Nations abatement, pension splitting, business credit/carryovers, or other special adjustments. Note3 adjusted net income must be calculated with ALL applicable deductions, not merely copied from23600. Note4 basic federal tax is42900+40425 only within this restricted scope. T2036 Alberta tax otherwise payable=AB428 line63+line68.</p><p>The20(11)/20(12) fields are REVIEWED eligible deduction choices, not an optimizer. Eligible tax must exclude refundable/treaty-excess/TFSA/exempt/other-person amounts and satisfy applicable property-tax-credit restrictions. Do not also deduct these taxes in T776. Countries with net losses or unsupported eligibility/limits use EXTERNAL.</p>${Object.entries(fields).map(([k,v])=>money(k,v)).join('')}
-
-<button
-  type="button"
-  data-ft25-action="provisional-2012-optimize"
->
-  Calculate provisional 20(12) optimum
-</button>
-
-<p>
-  This is a provisional estimate only. It assumes no other net-income deductions,
-  no other federal or Alberta credits, and an Alberta dividend credit of zero
-  unless entered below.
-</p>
-
-<label>
-  Provisional Alberta dividend credit, AB428 line 63 CAD
-  <input
-    inputmode="decimal"
-    data-ft25-field="provisionalAbDividendCredit"
-    value="${esc(f.provisionalAbDividendCredit ?? '')}"
-  >
-</label>
-
-
-<label>Proposed 20(12) deduction CAD<input inputmode="decimal" min="0" data-ft25-field="proposed2012" value="${esc(f.proposed2012??'')}"></label>
-<p>Start with 20(12)=0 to preserve the full eligible foreign tax for the credit. A non-zero 20(12) changes taxable income and may change 42900, AB428 line63, AB428 line68, and both foreign-tax credits; enter recalculated return results before treating any election as optimal.</p>
-
-<button
-  type="button"
-  data-ft25-action="fill-return-inputs"
->
-  Fill available return inputs from this T1 draft
-</button>
-<p>
-  Copies reviewed source values only.
-  Adjusted net income, federal tax and Alberta tax inputs
-  require the applicable return calculations.
-  Blank amounts are not treated as zero.
-</p>
-
-<button type="button" data-ft25-action="extract-rental">Use reviewed T776 foreign rent and tax</button>
-<button type="button" data-ft25-action="extract-slips">Use included T5/T3 foreign income and withholding</button>
-<button type="button" data-ft25-action="extract-hsbc">Use accepted HSBC income and withholding</button>
-
-<button type="button" data-ft25-action="add">Add country</button>${f.countries.map((c,i)=>`<fieldset><legend>Country ${i+1}</legend><label>Country<input data-ft25-row="${i}" data-ft25-field="country" value="${esc(c.country)}" maxlength="120"></label>${[['netBefore','Net foreign income after other allowable expenses, BEFORE20(11)/(12)'],['taxBefore','Reviewed eligible foreign income tax, BEFORE20(11)/(12)'],['d11','Reviewed tax deductible under20(11) (explicit0 if none)'],['d12','Selected allowable20(12) deduction (explicit0 if none)']].map(([k,l])=>`<label>${l} CAD<input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="${k}" value="${esc(c[k]??'')}"></label>`).join('')}<label>Source/account references and eligibility/deduction evidence<textarea data-ft25-row="${i}" data-ft25-field="reference" maxlength="3000">${esc(c.reference)}</textarea></label><button type="button" data-ft25-action="remove" data-index="${i}">Remove country</button></fieldset>`).join('')}
- <p>Changing deductions requires you to recompute the full return and re-enter adjusted net income,42900 and AB428 inputs before checking scope/review again. This app does NOT recompute tax brackets or optimize20(12). Do not apply results based on pre-deduction tax figures.</p>`:f.mode==='EXTERNAL'?money('externalFederal','Completed T2209 line13 / COMPLETE40500')+money('externalAlberta','Completed T2036 total line5')+money('external23200','COMPLETE23200 including non-foreign deductions'):money('other23200','Other non-foreign23200 deductions (retained with no foreign claim)')}
- <label>Return recalculation / form references<textarea maxlength="6000" data-ft25-field="note">${esc(f.note)}</textarea></label>
- <label><input type="checkbox" data-ft25-field="scope" ${f.scope?'checked':''}> I verified the displayed CALC restrictions, tax eligibility/limits, absence of double claims, and that all return inputs reflect the selected deductions; otherwise I used completed official EXTERNAL results.</label>
- <label><input type="checkbox" data-ft25-field="reviewed" ${f.reviewed?'checked':''}> I reviewed this taxpayer/year’s results and COMPLETE T1 line totals.</label>
- ${r.countries.map(c=>`<h4>${esc(c.country)}</h4><p>T2209: line1=${fmt(c.t2209.line1)}; line43300 numerator=${fmt(c.t2209.netForeign)}; line2=${fmt(c.t2209.line2)}; line3/12/13=${fmt(c.t2209.line3)}.</p><p>T2036: line1=${fmt(c.t2036.line1)}; line2=${fmt(c.t2036.line2)}; line3=${fmt(c.t2036.line3)}; line4=${fmt(c.t2036.line4)}; line5=${fmt(c.t2036.line5)}.</p><p>Selected foreign-tax deductions=${fmt(c.deduction)}; unused eligible-tax remainder=${fmt(c.unused)} (NOT automatically deductible).</p>`).join('')}
- <p>Proposed COMPLETE40500=${fmt(r.federal)}; COMPLETE23200=${fmt(r.total23200)}; Alberta foreign credit=${fmt(r.alberta)}.</p>
- <ul>${r.blockers.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
- <button type="button" data-ft25-action="apply" ${r.blockers.length?'disabled':''}>Review / replace40500 and23200</button><button type="button" data-ft25-action="provincial" ${r.blockers.length?'disabled':''}>Accept Alberta credit in supporting worksheet only</button>
- <p>Accepted Alberta support: ${fmt(f.provincial.amount)} ${f.provincial.basis&&f.provincial.basis!==foreign25Basis(draft)?'— NEEDS REVIEW':''}. This never writes40500 or replaces42800. Carry the accepted credit to the provincial foreign-credit line of AB428; calculate the complete provincial return separately.</p><p>Apply preserves line notes, sets ENTERED, and replaces WHOLE lines after approval. Save draft to Sheets explicitly to persist. Unrelated income, CPP, ACB and transaction records are not changed.</p></section>
- 
- <button
-  type="button"
-  data-ft25-action="prefill-return-inputs-provisional"
->
-  Prefill provisional return inputs
-</button>
-
-<p>
-  This fills adjusted net income, federal 42900, AB428 line 63 and
-  AB428 line 68 from the provisional 2025 estimate. It uses the
-  currently selected 20(12) amount, or 0 if none is selected.
-</p>
- 
- 
- `;
-
-
-
+function step2CalculatorsUI(){
+ const items=[['none','Hide calculators'],['income','Line 15000 (Total Income)'],['cpp','Schedule 8 (CPP)'],['rental','T776 (Rental)'],['employment','T777 (Employment Exp.)'],['foreign','T2209 / T2036 (Foreign Tax)'],['all','Show all']];
+ const badge=k=>{
+  if(k==='none'||k==='all')return '';
+  if(k==='foreign'){const b=foreign25Summary(draft).blockers.length;return b?' ('+b+')':' ✓';}
+  const b=form5Summary(draft,k,snapshot).blockers.length;return b?' ('+b+')':' ✓';
+ };
+ let panel='';
+ if(['income','cpp','rental','employment'].includes(step2CalcView)){forms5Tab=step2CalcView;panel=forms5UI();}
+ else if(step2CalcView==='foreign'){panel=foreign25UI();}
+ else if(step2CalcView==='all'){
+  const saved=forms5Tab;
+  panel=['income','cpp','rental','employment'].map(k=>{forms5Tab=k;return forms5UI();}).join('')+foreign25UI();
+  forms5Tab=saved;
+ }
+ return `<section class="t1-calc-switcher"><h3>Step 2 Supporting Calculators</h3><nav class="t1-controls" aria-label="Step 2 supporting calculators">${items.map(([k,t])=>`<button type="button" data-action="step2-calc" data-calc="${k}" aria-pressed="${step2CalcView===k}">${esc(t+badge(k))}</button>`).join('')}</nav>${panel}</section>`;
 }
 
+function foreign25UI(){
+ const f=draft.foreignTax||freshForeign25(),r=foreign25Summary(draft),cCheck=foreign25Check(draft),nCheck=foreign25NetIncome(draft);
+ const money=(field,label)=>`<label>${esc(label)} CAD<input inputmode="decimal" data-ft25-field="${field}" value="${esc(f[field]??'')}"></label>`;
+ const fields={netIncome:'T2209 adjusted net income (Note 3, AFTER deductions)',tax42900:'T1 line 42900 basic federal tax (AFTER deductions)',dividend40425:'Federal dividend tax credit (40425)',ab63:'AB428 line 63 (AFTER deductions)',ab68:'AB428 line 68 (AFTER deductions)',other23200:'Other 23200 deductions EXCLUDING foreign tax'};
+ const stepAOk=f.mode!=='CALC'||(f.countries.length>0&&f.countries.every(c=>c.country.trim()&&c.reference.trim()&&Number.isFinite(c.netBefore)&&Number.isFinite(c.taxBefore)));
+ const stepBOk=f.mode==='CALC'?(cCheck.issues.length===0&&Number.isFinite(f.netIncome)&&Number.isFinite(f.tax42900)&&Number.isFinite(f.dividend40425)&&Number.isFinite(f.ab63)&&Number.isFinite(f.ab68)):f.mode==='EXTERNAL'?([f.externalFederal,f.externalAlberta,f.external23200].every(Number.isFinite)&&!!f.note.trim()):Number.isFinite(f.other23200);
+ const stepCOk=nCheck.proposed23600!==null&&nCheck.current23600!==null&&Math.round(nCheck.proposed23600*100)===Math.round(nCheck.current23600*100);
+ const stepDOk=r.blockers.length===0;
+ const pill=(ok,yes='Ready',no='Needs input')=>`<span class="ft25-step-badge ${ok?'is-ready':'is-pending'}">${ok?yes:no}</span>`;
 
+ const sumFed=r.countries.reduce((s,x)=>s+x.t2209.line3,0);
+ const sumProv=r.countries.reduce((s,x)=>s+x.t2036.line5,0);
+ const sumDed=r.countries.reduce((s,x)=>s+x.deduction,0);
+ const sumUnused=r.countries.reduce((s,x)=>s+x.unused,0);
 
+ const stepA=f.mode!=='CALC'?'':`<details class="ft25-step" data-ft25-step="A" ${ft25OpenSteps.has('A')?'open':''}>
+  <summary><span>Step A — Gather foreign income &amp; eligible tax by country (${f.countries.length})</span>${pill(stepAOk)}</summary>
+  <div class="ft25-step-body">
+   <div class="t1-controls">
+    <button type="button" data-ft25-action="extract-rental">Use reviewed T776 foreign rent &amp; tax</button>
+    <button type="button" data-ft25-action="extract-slips">Use included T5/T3 foreign income &amp; tax</button>
+    <button type="button" data-ft25-action="extract-hsbc">Use accepted HSBC income &amp; withholding</button>
+    <button type="button" data-ft25-action="add">+ Add country</button>
+   </div>
+   <div class="t1-scroll">
+    <table class="ft25-country-table">
+     <thead>
+      <tr>
+       <th>Country</th>
+       <th>Net income before 20(11)/(12) CAD</th>
+       <th>Eligible foreign tax CAD</th>
+       <th>20(11) deduction CAD</th>
+       <th>20(12) deduction CAD</th>
+       <th>Action</th>
+      </tr>
+     </thead>
+     <tbody>
+      ${f.countries.map((c,i)=>`
+       <tr>
+        <td><input data-ft25-row="${i}" data-ft25-field="country" value="${esc(c.country)}" maxlength="120" placeholder="e.g. UNITED STATES"></td>
+        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="netBefore" value="${esc(c.netBefore??'')}" placeholder="0.00"></td>
+        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="taxBefore" value="${esc(c.taxBefore??'')}" placeholder="0.00"></td>
+        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="d11" value="${esc(c.d11??'')}" placeholder="0"></td>
+        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="d12" value="${esc(c.d12??'')}" placeholder="0"></td>
+        <td><button type="button" data-ft25-action="remove" data-index="${i}">Remove</button></td>
+       </tr>
+       <tr class="ft25-ref-row">
+        <td colspan="6">
+         <label>Source / account references &amp; eligibility evidence (${esc(c.country||'Country '+(i+1))})
+          <textarea rows="2" data-ft25-row="${i}" data-ft25-field="reference" maxlength="3000" placeholder="Account numbers, slips, and tax-eligibility basis">${esc(c.reference)}</textarea>
+         </label>
+        </td>
+       </tr>`).join('')||'<tr><td colspan="6">No countries added yet. Use an extract button above or click + Add country.</td></tr>'}
+     </tbody>
+    </table>
+   </div>
+   <details class="t1-help-toggle"><summary>? Country eligibility &amp; 20(11)/20(12) rules</summary>
+    <p>One consolidated row per country in CAD. Eligible tax must exclude refundable/treaty-excess/TFSA/exempt/other-person amounts and satisfy property-tax limits. Do not also deduct these taxes in T776. Countries with net losses or unsupported limits require EXTERNAL mode.</p>
+   </details>
+  </div>
+ </details>`;
+
+ const stepB=`<details class="ft25-step" data-ft25-step="B" ${ft25OpenSteps.has('B')?'open':''}>
+  <summary><span>Step B — Choose 20(11)/20(12) &amp; enter return tax inputs</span>${pill(stepBOk)}</summary>
+  <div class="ft25-step-body">
+   ${f.mode==='CALC'?`
+    ${ft25DeductionCheckHtml(cCheck)}
+    <details class="ft25-provisional-box">
+     <summary>Optional 2025 provisional 20(12) optimizer &amp; prefill</summary>
+     <div class="ft25-input-grid">
+      <label>Provisional AB dividend credit (AB428 L63) CAD<input inputmode="decimal" data-ft25-field="provisionalAbDividendCredit" value="${esc(f.provisionalAbDividendCredit??'')}"></label>
+      <label>Proposed 20(12) deduction CAD<input inputmode="decimal" min="0" data-ft25-field="proposed2012" value="${esc(f.proposed2012??'')}"></label>
+     </div>
+     <div class="t1-controls">
+      <button type="button" data-ft25-action="provisional-2012-optimize">Calculate provisional 20(12) optimum</button> ${taxParamsStatusHtml()} 
+      <button type="button" data-ft25-action="prefill-return-inputs-provisional">Prefill provisional return inputs</button>
+     </div>
+     <p><small>Provisional estimate only (assumes no other net-income deductions or other fed/AB credits). Recalculate in official tax software before finalizing.</small></p>
+    </details>
+    <div class="ft25-input-grid">${Object.entries(fields).map(([k,v])=>money(k,v)).join('')}</div>
+    <div class="t1-controls">
+     <button type="button" data-ft25-action="fill-return-inputs">Copy reviewed line 40425 from T1 draft</button>
+    </div>
+   `:f.mode==='EXTERNAL'?`<div class="ft25-input-grid">${money('externalFederal','Completed T2209 line 13 / COMPLETE 40500')+money('externalAlberta','Completed T2036 total line 5')+money('external23200','COMPLETE 23200 including non-foreign deductions')}</div>`
+    :`<div class="ft25-input-grid">${money('other23200','Other non-foreign 23200 deductions (retained with no foreign claim)')}</div>`}
+  </div>
+ </details>`;
+
+ const stepC=`<details class="ft25-step" data-ft25-step="C" ${ft25OpenSteps.has('C')?'open':''}>
+  <summary><span>Step C — Verify &amp; apply Net Income (Line 23600)</span>${pill(stepCOk,'Matches','Review / apply')}</summary>
+  <div class="ft25-step-body">
+   ${ft25NetIncomeCheckHtml(cCheck,nCheck)}
+  </div>
+ </details>`;
+
+ const stepD=`<details class="ft25-step" data-ft25-step="D" ${ft25OpenSteps.has('D')?'open':''}>
+  <summary><span>Step D — Review T2209 / T2036 results &amp; apply credits (40500 / 23200)</span>${pill(stepDOk,'Ready to apply','Blocked')}</summary>
+  <div class="ft25-step-body">
+   <div class="t1-scroll">
+    <table class="ft25-results-table">
+     <thead>
+      <tr>
+       <th>Country</th>
+       <th class="num">Net Foreign (L43300)</th>
+       <th class="num">Fed Line 1</th>
+       <th class="num">Fed Line 2</th>
+       <th class="num">Fed Credit (40500)</th>
+       <th class="num">T2036 Line 3</th>
+       <th class="num">T2036 Line 4</th>
+       <th class="num">AB Credit (L5)</th>
+       <th class="num">20(11)+20(12)</th>
+       <th class="num">Unused Tax</th>
+      </tr>
+     </thead>
+     <tbody>
+      ${r.countries.map(c=>`
+       <tr>
+        <td><strong>${esc(c.country)}</strong></td>
+        <td class="num">${fmt(c.t2209.netForeign)}</td>
+        <td class="num">${fmt(c.t2209.line1)}</td>
+        <td class="num">${fmt(c.t2209.line2)}</td>
+        <td class="num"><strong>${fmt(c.t2209.line3)}</strong></td>
+        <td class="num">${fmt(c.t2036.line3)}</td>
+        <td class="num">${fmt(c.t2036.line4)}</td>
+        <td class="num"><strong>${fmt(c.t2036.line5)}</strong></td>
+        <td class="num">${fmt(c.deduction)}</td>
+        <td class="num">${fmt(c.unused)}</td>
+       </tr>`).join('')||'<tr><td colspan="10">No calculated country rows yet.</td></tr>'}
+     </tbody>
+     ${r.countries.length?`
+      <tfoot>
+       <tr>
+        <th scope="row">Total (${r.countries.length} countr${r.countries.length===1?'y':'ies'})</th>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">${fmt(sumFed)}</td>
+        <td class="num">—</td>
+        <td class="num">—</td>
+        <td class="num">${fmt(sumProv)}</td>
+        <td class="num">${fmt(sumDed)}</td>
+        <td class="num">${fmt(sumUnused)}</td>
+       </tr>
+      </tfoot>`:''}
+    </table>
+   </div>
+   <p><strong>Proposed COMPLETE 40500 = ${fmt(r.federal)} CAD</strong> · <strong>COMPLETE 23200 = ${fmt(r.total23200)} CAD</strong> · <strong>Alberta foreign credit = ${fmt(r.alberta)} CAD</strong></p>
+   <label>Return recalculation / form references<textarea rows="2" maxlength="6000" data-ft25-field="note">${esc(f.note)}</textarea></label>
+   <label><input type="checkbox" data-ft25-field="scope" ${f.scope?'checked':''}> I verified the displayed CALC restrictions, tax eligibility/limits, absence of double claims, and that all return inputs reflect the selected deductions; otherwise I used completed official EXTERNAL results.</label>
+   <label><input type="checkbox" data-ft25-field="reviewed" ${f.reviewed?'checked':''}> I reviewed this taxpayer/year’s results and COMPLETE T1 line totals.</label>
+   ${r.blockers.length?`<ul>${r.blockers.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
+   <div class="t1-controls">
+    <button type="button" data-ft25-action="apply" ${r.blockers.length?'disabled':''}>Review / replace 40500 and 23200</button>
+    <button type="button" data-ft25-action="provincial" ${r.blockers.length?'disabled':''}>Accept Alberta credit in supporting worksheet only</button>
+   </div>
+   <p><small>Accepted Alberta support: ${fmt(f.provincial.amount)} ${f.provincial.basis&&f.provincial.basis!==foreign25Basis(draft)?'— NEEDS REVIEW':''}. Never writes 40500 or replaces 42800; carry to AB428.</small></p>
+  </div>
+ </details>`;
+
+ return `<section id="foreign-tax-v2">
+  <h3>T2209 / T2036 — Alberta 2025</h3>
+  <div class="t1-controls">
+   <label>Method<select data-ft25-field="mode">${[['CALC','Calculate non-business credits from reviewed inputs'],['EXTERNAL','Reviewed official-form/software results'],['NONE','Explicit no foreign credit/deduction']].map(([v,t])=>`<option value="${v}" ${f.mode===v?'selected':''}>${t}</option>`).join('')}</select></label>
+  </div>
+  <details class="t1-help-toggle"><summary>? Supported scope &amp; restrictions</summary>
+   <p>Supported: full-year Canadian/Alberta resident, non-business foreign income only; no minimum tax, T2203 multi-jurisdiction allocation, surtax, Quebec/First Nations abatement, pension splitting, business credit/carryovers, or other special adjustments. Note 3 adjusted net income must include ALL applicable deductions. Note 4 basic federal tax is 42900 + 40425 within this restricted scope. T2036 Alberta tax otherwise payable = AB428 line 63 + line 68.</p>
+  </details>
+  ${stepA}${stepB}${stepC}${stepD}
+ </section>`;
+}
+
+function ft25Badge(ok,text){return `<strong style="color:${ok?'#8fe3a1':'#ffb4a8'}">${esc(text)}</strong>`;}
+function ft25DeductionCheckHtml(c){
+ const stateText={NOT_SET:'Line 23200 is not set yet.',UNKNOWN:'Complete the worksheet to compare.',MATCH:'Line 23200 matches the worksheet.',DIFFERENT:'Line 23200 DIFFERS from the worksheet — apply in Step D before relying on it.'}[c.state];
+ return `<div class="ft25-panel"><h4>Check: 20(11) / 20(12) &amp; Line 23200</h4>
+  <div class="t1-scroll"><table><thead><tr><th>Country</th><th class="num">Eligible tax</th><th class="num">20(11)</th><th class="num">20(12) (row)</th><th class="num">Left for credit</th><th>Check</th></tr></thead><tbody>
+  ${c.countries.map(x=>`<tr><td>${esc(x.country)}</td><td class="num">${x.tax===null?'—':fmt(x.tax)}</td><td class="num">${x.d11===null?'—':fmt(x.d11)}</td><td class="num">${x.d12===null?'—':fmt(x.d12)}</td><td class="num">${x.remaining===null?'—':fmt(x.remaining)}</td><td>${x.tax===null?'incomplete':x.over?ft25Badge(false,'over limit'):ft25Badge(true,'OK')}</td></tr>`).join('')||'<tr><td colspan="6">No countries entered.</td></tr>'}
+  </tbody></table></div>
+  ${c.proposedConflict?`<p>${ft25Badge(false,'Proposed 20(12) '+fmt(c.proposedConflict.proposed)+' differs from the Hong Kong row '+fmt(c.proposedConflict.row)+'. Totals use the ROW value only.')}</p>`:''}
+  <p>Complete line 23200 = ${c.total23200===null?'—':esc(c.formula)} · Line 23200 now: ${c.current23200===null?'not set':'CAD '+fmt(c.current23200)} — ${ft25Badge(c.state==='MATCH',stateText)}</p>
+ </div>`;
+}
+function ft25NetIncomeCheckHtml(c,n){
+ const cmp=(label,proposed,current)=>current===null?`${esc(label)}: not entered yet`:proposed===null?`${esc(label)}: cannot compare yet`:Math.round(proposed*100)===Math.round(current*100)?ft25Badge(true,label+' matches ('+fmt(current)+')'):ft25Badge(false,label+' differs: entered '+fmt(current)+', proposed '+fmt(proposed));
+ const row=l=>`<tr><td>${esc(l.line)}</td><td>${esc(l.label)}</td><td class="num">${l.amount===null?'—':'CAD '+fmt(l.amount)}</td><td>${esc(l.status)}</td></tr>`;
+ return `<div class="ft25-panel">
+  <div class="t1-scroll"><table><thead><tr><th>Line</th><th>Net-income reconciliation</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
+  <tr><td>15000</td><td>Total income</td><td class="num">${n.total15000===null?'—':'CAD '+fmt(n.total15000)}</td><td></td></tr>
+  ${n.rows.map(row).join('')}
+  <tr><td>23600</td><td><strong>Proposed net income = 15000 − deductions above</strong></td><td class="num"><strong>${n.proposed23600===null?'—':'CAD '+fmt(n.proposed23600)}</strong></td><td></td></tr>
+  ${n.note3Rows.map(row).join('')}
+  <tr><td>Note 3</td><td><strong>Proposed T2209 adjusted net income = 23600 − 24900/25000/25300</strong></td><td class="num"><strong>${n.note3===null?'—':'CAD '+fmt(n.note3)}</strong></td><td></td></tr>
+  </tbody></table></div>
+  <p>${cmp('T1 line 23600',n.proposed23600,n.current23600)}<br>${cmp('Worksheet adjusted net income',n.note3,n.worksheetNetIncome)}</p>
+  ${[...c.issues,...n.issues].length?`<ul>${[...new Set([...c.issues,...n.issues])].map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
+  <p><small>Not modelled here: lines 20800, 21000, 22000, 22200, 22400 and other deductions not listed, T1206 split income, 24400/25395/25400/25600. If any apply, use EXTERNAL results.</small></p>
+  <button type="button" data-ft25-action="apply-23600" ${n.proposed23600===null||n.proposed23600<0?'disabled':''}>Apply proposed net income to line 23600</button>
+ </div>`;
+}
+function ft25CheckHtml(){
+ return ft25DeductionCheckHtml(foreign25Check(draft))+ft25NetIncomeCheckHtml(foreign25Check(draft),foreign25NetIncome(draft));
+}
 function installForeign25Events(){
  const ensure=()=>draft.foreignTax||(draft.foreignTax=freshForeign25());
  host.addEventListener('change',e=>{const t=e.target;if(t.dataset.ft25Field===undefined)return;e.stopImmediatePropagation();if(busy)return;try{const f=ensure(),k=t.dataset.ft25Field;if(t.dataset.ft25Row!==undefined){const c=f.countries[Number(t.dataset.ft25Row)];if(!c||!['country','netBefore','taxBefore','d11','d12','reference'].includes(k))throw Error('Invalid country field.');const value=['country','reference'].includes(k)?t.value:parseMoney(t.value);c[k]=value;}else{
@@ -1875,12 +2120,26 @@ function installForeign25Events(){
 }if(!['scope','reviewed'].includes(k)){f.scope=false;f.reviewed=false;}touch();render();}catch(err){message=err.message;render();}},true);
  host.addEventListener('click',e=>{const b=e.target.closest('button[data-ft25-action]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();if(busy)return;try{if(slipEditorDirty||dispositionDirty)throw Error('Save or cancel the open editor first.');const a=b.dataset.ft25Action;
 
+if(a==='apply-23600'){const n=foreign25NetIncome(draft);if(n.proposed23600===null||n.proposed23600<0){alert(n.issues.join('\n')||'Cannot compute yet.');return;}
+ const cur=draft.lines['23600'];if(!confirm('REPLACE the WHOLE line 23600 with CAD '+fmt(n.proposed23600)+'?\n\nCurrent: '+(cur&&cur.amount!==null?fmt(cur.amount):'unanswered')+'\nCalculated as line 15000 less lines 20700, 21200, 22100, 22215, 22900 and the worksheet 23200. It does not include deductions this app does not model. Status becomes ENTERED, not CONFIRMED.'))return;
+ const wasFresh=draft.lines['40500']?.basisHash&&draft.lines['40500'].basisHash===foreign25Basis(draft);
+ draft.lines['23600']={...emptyLine(),...(draft.lines['23600']||{}),amount:n.proposed23600,status:'ENTERED',source:'Computed: 15000 less listed deduction lines and worksheet 23200 — verify other deductions',basisHash:'',componentHash:''};
+ if(wasFresh){const nb=foreign25Basis(draft);for(const c of ['40500','23200'])if(draft.lines[c])draft.lines[c].basisHash=nb;}
+ touch();message='Line 23600 set to '+fmt(n.proposed23600)+' (ENTERED). Save the draft to persist.';render();return;}
+
+if (a === 'load-tax-params' || a === 'refresh-tax-params') {
+  loadTaxParameters(a === 'refresh-tax-params');
+  return;
+}
+
+
 if (a === 'provisional-2012-optimize') {
   const result = provisional2025Optimize2012(draft);
 
   const approved = confirm(
     'Provisional 20(12) estimate\n\n' +
     'Recommended 20(12): CAD ' + result.d12.toFixed(2) + '\n\n' +
+    'Extra credit amounts counted: CAD ' + result.extraCreditBase.toFixed(2) + '\n' +
     'Adjusted net income: CAD ' + result.adjustedIncome.toFixed(2) + '\n' +
     'Federal 42900: CAD ' + result.tax42900.toFixed(2) + '\n' +
     'Federal foreign tax credit: CAD ' + result.federalCredit.toFixed(2) + '\n' +
@@ -1888,7 +2147,7 @@ if (a === 'provisional-2012-optimize') {
     'Alberta foreign tax credit: CAD ' + result.albertaCredit.toFixed(2) + '\n' +
     'Unused foreign tax: CAD ' + result.unusedForeignTax.toFixed(2) + '\n' +
     'Combined tax after foreign credits: CAD ' + result.combinedTax.toFixed(2) + '\n\n' +
-    'Apply this provisional 20(12) amount to the worksheet?'
+    'Apply this provisional 20(12) amount to the worksheet?\n(It is written to the Hong Kong row and the Proposed field, and the provisional return inputs are refreshed to match. Only the row value is used in totals.)'
   );
 
   if (!approved) return;
@@ -1896,17 +2155,20 @@ if (a === 'provisional-2012-optimize') {
   const next = JSON.parse(JSON.stringify(draft));
   next.foreignTax = next.foreignTax || freshForeign25();
   next.foreignTax.proposed2012 = result.d12;
+  const hkRow = (next.foreignTax.countries || []).find((c) => /HONG KONG/i.test(c.country || ''));
+  if (hkRow) hkRow.d12 = result.d12;
   next.foreignTax.provisional2012 = result;
   next.foreignTax.scope = false;
   next.foreignTax.reviewed = false;
 
-  validateDraft(next);
-  draft = next;
+  const prefilled = prefillForeignReturnInputs(next);
+  validateDraft(prefilled.draft);
+  draft = prefilled.draft;
   touch();
 
   message =
-    'Provisional 20(12) estimate applied. ' +
-    'Review and save the draft explicitly.';
+    'Provisional 20(12) estimate applied to the Hong Kong row, and the provisional return inputs were refreshed to match it. ' +
+    'Replace them with your real return figures if they differ, tick Scope/Review, then apply and save explicitly.';
 
   render();
   return;
@@ -2202,11 +2464,30 @@ if(a==='extract-hsbc'){
 }
 
 if(a==='add'){const f=ensure();if(f.countries.length>=40)throw Error('Maximum40 countries.');f.countries.push({id:'country:'+Date.now()+':'+Math.random().toString(36).slice(2),country:'',netBefore:null,taxBefore:null,d11:null,d12:null,reference:''});f.reviewed=false;f.scope=false;touch();}else if(a==='remove'){if(!confirm('Remove this country worksheet? Previously applied T1 amounts stay unchanged until reapplied.'))return;const f=ensure();f.countries.splice(Number(b.dataset.index),1);f.scope=false;f.reviewed=false;touch();}else{const r=foreign25Summary(draft),prov=a==='provincial';if(!['apply','provincial'].includes(a))throw Error('Invalid action.');const next=planForeign25(draft,prov);if(!confirm(prov?'Accept Alberta worksheet credit '+fmt(r.alberta)+' CAD? This does NOT change40500,42800 or any provincial tax return. Save draft explicitly.':'REPLACE COMPLETE T1 lines?\n40500: '+fmt(draft.lines['40500']?.amount)+' -> '+fmt(r.federal)+'\n23200: '+fmt(draft.lines['23200']?.amount)+' -> '+fmt(r.total23200)+'\nCAD. Confirm other23200 deductions are included and all return inputs reflect selected foreign-tax deductions. Notes retained; ENTERED only; not automatically saved.'))return;draft=next;touch();message='Foreign-tax result accepted. Review and save draft explicitly.';}render();}catch(err){message=err.message;render();}},true);
+ host.addEventListener('toggle',e=>{const d=e.target;if(d?.dataset?.ft25Step){if(d.open)ft25OpenSteps.add(d.dataset.ft25Step);else ft25OpenSteps.delete(d.dataset.ft25Step);}},true);
 }
 
 function newInvestmentUI(){
  migrateInvestment(draft);const tab=draft.investmentTab,view=INVESTMENT_TABS[tab];
- return `<section class="t1-investment-inputs"><h3>Tax slips and investment inputs</h3><p>Taxpayer ${esc(draft.taxpayer.name)} / ${draft.year}. Enter box amounts in CAD for this taxpayer’s supported share. No PDF/OCR extraction is performed: totals are extracted from the box fields you enter. Original slip documents remain your evidence.</p><nav class="t1-controls" aria-label="Investment input tabs">${[5,7,0,1,6,8,2,3,4].map(i=>{const label=INVESTMENT_TABS[i];return `<button type="button" data-inv-action="tab" data-index="${i}" aria-pressed="${i===tab}">${esc(label)}</button>`;}).join('')}</nav><h4>${esc(view)}</h4>${tab===7?slipTab('T4E')+benefitsTab():tab===8?scheduleTab():tab===5?slipTab('T4')+employmentTab():tab===6?dispositionTab():tab===0||tab===1?slipTab(tab===0?'T5':'T3'):tab===2?hsbcTab():tab===3?otherTab():summaryTab()+employmentTab()+benefitsTab()+dispositionOverview()}</section>`;
+ const countOf=i=>{
+  if(i===5)return (draft.slips||[]).filter(s=>s.type==='T4').length;
+  if(i===7)return (draft.slips||[]).filter(s=>s.type==='T4E').length;
+  if(i===0)return (draft.slips||[]).filter(s=>s.type==='T5').length;
+  if(i===1)return (draft.slips||[]).filter(s=>s.type==='T3').length;
+  if(i===6)return (draft.dispositions||[]).length;
+  if(i===8)return (draft.schedule3?.rows||[]).length;
+  if(i===2)return (draft.contributions||[]).filter(c=>c.kind==='HSBC').length;
+  if(i===3)return (draft.contributions||[]).filter(c=>c.kind==='MANUAL').length;
+  return null;
+ };
+ const tabBtn=i=>{const n=countOf(i);return `<button type="button" data-inv-action="tab" data-index="${i}" aria-pressed="${i===tab}">${esc(INVESTMENT_TABS[i])}${n!==null&&n>0?' ('+n+')':''}</button>`;};
+ return `<section class="t1-investment-inputs"><h3>Tax slips and investment inputs</h3>
+ <details class="t1-help-toggle"><summary>? Input rules (${esc(draft.taxpayer.name)} / ${draft.year})</summary><p>Enter box amounts in CAD for this taxpayer’s supported share. No PDF/OCR extraction is performed: totals are extracted from the box fields you enter. Original slip documents remain your evidence.</p></details>
+ <div class="t1-inv-groups">
+  <div class="t1-inv-group"><span class="t1-inv-group-label">1. Enter slips &amp; dispositions:</span><nav class="t1-controls" aria-label="Slip and disposition tabs">${[5,7,0,1,6].map(tabBtn).join('')}</nav></div>
+  <div class="t1-inv-group"><span class="t1-inv-group-label">2. Reconcile &amp; apply:</span><nav class="t1-controls" aria-label="Reconciliation tabs">${[2,3,8,4].map(tabBtn).join('')}</nav></div>
+ </div>
+ <h4>${esc(view)}</h4>${tab===7?slipTab('T4E')+benefitsTab():tab===8?scheduleTab():tab===5?slipTab('T4')+employmentTab():tab===6?dispositionTab():tab===0||tab===1?slipTab(tab===0?'T5':'T3'):tab===2?hsbcTab():tab===3?otherTab():summaryTab()+employmentTab()+benefitsTab()+dispositionOverview()}</section>`;
 }
 function slipTab(type){
  const all=draft.slips,active=new Set(activeSlips(draft).map(s=>s.id)),items=all.map((slip,index)=>({slip,index})).filter(x=>x.slip.type===type);
@@ -2303,29 +2584,75 @@ window.craT1Header={
   }
 };
 
+function nextStepBanner(){
+ const pendingOn=step=>LINES.filter(x=>x[2]===step&&!['CONFIRMED','NA'].includes(statusOf(draft,x[0],candidates,!!snapshot,snapshot))).length;
+ if(!draft.profileConfirmed||!draft.provinceConfirmed||!draft.province){
+  return `<div class="t1-next-banner"><strong>Next recommended step:</strong> Confirm province and taxpayer residency profile on Step 1. <button type="button" data-action="step" data-index="0">Go to Profile</button></div>`;
+ }
+ const s1=pendingOn(1);
+ if(s1>0){
+  return `<div class="t1-next-banner"><strong>Next recommended step:</strong> Complete <strong>${s1}</strong> pending income line(s) on Step 2 (enter slips, Schedule 3, or HSBC income, then confirm). <button type="button" data-action="step" data-index="1">Go to Income</button></div>`;
+ }
+ const line15000Status=statusOf(draft,'15000',candidates,!!snapshot,snapshot);
+ if(!['ENTERED','CONFIRMED','NA'].includes(line15000Status)){
+  return `<div class="t1-next-banner"><strong>Next recommended step:</strong> Calculate and apply <strong>Line 15000 (Total income)</strong> before deductions and T2209. <button type="button" data-f5-action="open" data-name="income">Open Line 15000 Calculator</button></div>`;
+ }
+ const ft=foreign25Summary(draft);
+ if(draft.year===2025&&draft.province==='AB'&&ft.blockers.length>0&&(draft.foreignTax?.countries?.length||0)>0){
+  return `<div class="t1-next-banner"><strong>Next recommended step:</strong> Finish <strong>T2209 / T2036</strong> (${ft.blockers.length} item(s) remaining), then apply Line 23600 and 40500/23200. <button type="button" data-action="open-foreign">Open T2209 / T2036</button></div>`;
+ }
+ const s2=pendingOn(2);
+ if(s2>0){
+  return `<div class="t1-next-banner"><strong>Next recommended step:</strong> Review <strong>${s2}</strong> pending deduction/total line(s) on Step 3 (including 23200, 23600, 26000). <button type="button" data-action="step" data-index="2">Go to Deductions</button></div>`;
+ }
+ for(const [idx,name] of [[3,'Personal amounts & expenses'],[4,'Tax & credits'],[5,'Payments & refundable credits']]){
+  const p=pendingOn(idx);
+  if(p>0)return `<div class="t1-next-banner"><strong>Next recommended step:</strong> Review <strong>${p}</strong> pending line(s) on Step ${idx+1} (${esc(name)}). <button type="button" data-action="step" data-index="${idx}">Go to Step ${idx+1}</button></div>`;
+ }
+ return `<div class="t1-next-banner t1-next-ready"><strong>Ready for Final Review:</strong> Verify refund/balance (48400/48500), check outstanding items, and save to Google Sheets. <button type="button" data-action="step" data-index="6">Open Final Review</button></div>`;
+}
+
 function render(){if(!host)return;migrateInvestment(draft);const w=warnings(),done=LINES.filter(([c])=>['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
- host.innerHTML=`<h2>T1 Preparation</h2><p>Draft worksheet only. No NETFILE or complete income-tax/credit engine. All amounts CAD. Suggestions require acceptance; acknowledgement is not tax verification. Current selection is independent of the investment tables above.</p><div class="t1-controls"><label>Taxpayer ID<input data-profile-id value="${esc(draft.taxpayer.id)}"></label><label>Name<input data-profile-name value="${esc(draft.taxpayer.name)}"></label><label>Tax year<select data-select-year>${Array.from({length:Math.max(new Date().getFullYear()+1,draft.year)-2020},(_,i)=>2021+i).reverse().map(y=>`<option ${draft.year===y?'selected':''}>${y}</option>`).join('')}</select></label><button type="button" data-action="switch">Open/new selected taxpayer/year</button><button type="button" data-action="refresh">Refresh investment suggestions</button></div>
- 
-<details>
- <summary>Draft saving existing readiness token</summary>
- <label>Write token
-  <input type="password" autocomplete="off" data-token value="${esc(token)}">
- </label>
- <label>
-  <input type="checkbox" data-token-remember ${rememberToken?'checked':''}>
-  Remember token on this browser for this Apps Script deployment
- </label>
- <button type="button" data-action="forget">Forget token</button>
- <p>Optional token memory uses browser localStorage and is readable by scripts on this site. Use it only on a trusted personal browser. T1 draft and financial data are not stored in browser localStorage.</p>
- <p>Authenticated reads and writes use dedicated T1Drafts T1Audit sheets. Export unsaved work before switching/reloading.</p>
-</details>
- 
- <div class="t1-controls"><button type="button" data-action="save">Save draft to Sheets</button><button type="button" data-action="load">Load server draft</button><button type="button" data-action="json">Export JSON backup</button><button type="button" data-action="csv">Export line CSV</button><label>Restore JSON<input type="file" data-import accept=".json,application/json"></label><button type="button" data-action="print">Print worksheet</button></div><p role="status" data-t1-message>${esc(message)} ${dirty?'Unsaved changes.':''} Revision ${revision}. ${done}/${LINES.length} listed lines confirmed or explicitly zero.</p><nav class="t1-steps">${steps.map((s,i)=>`<button type="button" data-action="step" data-index="${i}" ${draft.step===i?'aria-current="step"':''}>${i+1}. ${esc(s)}</button>`).join('')}</nav>
+ const stepBadge=i=>{
+  if(i===0)return draft.profileConfirmed&&draft.provinceConfirmed&&draft.province?' ✓':'';
+  const rows=LINES.filter(x=>x[2]===i);
+  if(!rows.length)return '';
+  const left=rows.filter(([c])=>!['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
+  return left===0?' ✓':' ('+left+')';
+ };
+ host.innerHTML=`<div class="t1-header-row"><h2>T1 Preparation <span class="cra-pill cra-pill-ok">${esc(draft.taxpayer.name)} · ${draft.year}${draft.province?' · '+esc(draft.province):''}</span></h2>
+  <div class="t1-primary-actions">
+   <button type="button" data-action="save" class="cra-jump-primary">Save draft to Sheets</button>
+   <button type="button" data-action="load">Load server draft</button>
+   <button type="button" data-action="refresh">Refresh suggestions</button>
+  </div></div>
+  <div class="t1-utility-row">
+   <details class="t1-more-menu">
+    <summary>Token <span class="cra-pill ${token?'cra-pill-ok':'cra-pill-warn'}">${token?'Set':'Required to save'}</span></summary>
+    <div class="t1-more-body">
+     <label>Write token <input type="password" autocomplete="off" data-token value="${esc(token)}"></label>
+     <label><input type="checkbox" data-token-remember ${rememberToken?'checked':''}> Remember token on this browser for this Apps Script deployment</label>
+     <button type="button" data-action="forget">Forget token</button>
+     <p><small>Optional token memory uses browser localStorage. T1 draft and financial data are not stored in browser localStorage. Reads/writes use dedicated T1Drafts / T1Audit sheets.</small></p>
+    </div>
+   </details>
+   <details class="t1-more-menu">
+    <summary>More / Taxpayer, Backup &amp; Export ▾</summary>
+    <div class="t1-more-body">
+     <div class="t1-controls"><label>Taxpayer ID<input data-profile-id value="${esc(draft.taxpayer.id)}"></label><label>Name<input data-profile-name value="${esc(draft.taxpayer.name)}"></label><label>Tax year<select data-select-year>${Array.from({length:Math.max(new Date().getFullYear()+1,draft.year)-2020},(_,i)=>2021+i).reverse().map(y=>`<option ${draft.year===y?'selected':''}>${y}</option>`).join('')}</select></label><button type="button" data-action="switch">Open/new selected taxpayer/year</button></div>
+     <div class="t1-controls"><button type="button" data-action="json">Export JSON backup</button><button type="button" data-action="csv">Export line CSV</button><label>Restore JSON<input type="file" data-import accept=".json,application/json"></label><button type="button" data-action="print">Print worksheet</button></div>
+     <p><small>Draft worksheet only. No NETFILE or complete income-tax/credit engine. All amounts CAD. Suggestions require acceptance.</small></p>
+    </div>
+   </details>
+  </div>
+  <p role="status" data-t1-message>${esc(message)} ${dirty?'Unsaved changes.':''} Revision ${revision}. ${done}/${LINES.length} listed lines confirmed or explicitly zero.</p>
+  ${nextStepBanner()}
+  <nav class="t1-steps">${steps.map((s,i)=>`<button type="button" data-action="step" data-index="${i}" ${draft.step===i?'aria-current="step"':''}>${i+1}. ${esc(s)}${esc(stepBadge(i))}</button>`).join('')}</nav>
  
  ${draft.step===0?`<div class="t1-profile"><label>Province/territory at year-end<select data-province>${provinces.map(p=>`<option value="${p}" ${p===draft.province?'selected':''}>${p||'Select — not assumed'}</option>`).join('')}</select></label><label><input type="checkbox" data-province-confirmed ${draft.provinceConfirmed?'checked':''}>Province confirmed for this year</label><label>Residency / part-year / other profile notes<textarea data-residency>${esc(draft.residencyNote)}</textarea></label><label><input type="checkbox" data-profile-confirmed ${draft.profileConfirmed?'checked':''}>I have reviewed the taxpayer/year/province and applicable residency facts</label><p>No SIN or account password is required. Earlier years do not inherit 2025 tax rules or province. For 2021, review part-year residency and opening investment basis separately.</p></div>`:''}
  ${draft.step===1?investments():''}
- ${draft.step>0?`<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description / guidance</th><th>Amount CAD</th><th>Status</th><th>Source / note</th></tr></thead><tbody>${LINES.filter(x=>x[2]===draft.step).map(row).join('')}</tbody></table></div>`:''}
- ${draft.step===2?forms5UI()+foreign25UI():''}${draft.step===6?`<button type="button" data-action="refund">Suggest refund / balance from confirmed 43500 and 48200</button><p>This is arithmetic only, not tax payable calculation. Both totals must come from a complete return or supporting software/schedules.</p><label><input type="checkbox" data-other-reviewed ${draft.otherLinesReviewed?'checked':''}>Other applicable return lines and schedules have been reviewed outside this abbreviated panel</label><label>Other lines / schedule references<textarea data-other-note>${esc(draft.otherLinesNote)}</textarea></label><h3>Outstanding checks</h3><ul>${w.map(x=>`<li>${esc(x)}</li>`).join('')||'<li>Listed worksheet checks complete. This is not a certification that the return is correct or ready to file.</li>'}</ul><details open><summary>All requested T1 lines</summary><div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description</th><th>CAD</th><th>Status</th><th>Source</th></tr></thead><tbody>${LINES.map(([c,l])=>`<tr><td>${c}</td><td>${esc(l)}</td><td>${fmt(draft.lines[c]?.amount)}</td><td>${esc(statusOf(draft,c,candidates,!!snapshot,snapshot))}</td><td>${esc(draft.lines[c]?.source||'')}</td></tr>`).join('')}</tbody></table></div></details>`:''}<div class="t1-controls"><button type="button" data-action="back" ${draft.step===0?'disabled':''}>Back</button><button type="button" data-action="next" ${draft.step===6?'disabled':''}>Next</button></div>`;
+ ${draft.step>0?(()=>{const stepRows=LINES.filter(x=>x[2]===draft.step);const filtered=stepRows.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot)));return `${lineFilterBar(stepRows)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description / guidance</th><th>Amount CAD</th><th>Status</th><th>Source / note</th></tr></thead><tbody>${filtered.map(row).join('')||'<tr><td colspan="5">No lines match this status filter on this step.</td></tr>'}</tbody></table></div>`;})():''}
+ ${draft.step===2?step2CalculatorsUI():''}${draft.step===6?`<button type="button" data-action="refund">Suggest refund / balance from confirmed 43500 and 48200</button><p>This is arithmetic only, not tax payable calculation. Both totals must come from a complete return or supporting software/schedules.</p><label><input type="checkbox" data-other-reviewed ${draft.otherLinesReviewed?'checked':''}>Other applicable return lines and schedules have been reviewed outside this abbreviated panel</label><label>Other lines / schedule references<textarea data-other-note>${esc(draft.otherLinesNote)}</textarea></label><h3>Outstanding checks</h3><ul>${w.map(x=>`<li>${esc(x)}</li>`).join('')||'<li>Listed worksheet checks complete. This is not a certification that the return is correct or ready to file.</li>'}</ul><details open><summary>All requested T1 lines</summary>${lineFilterBar(LINES)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description</th><th>CAD</th><th>Status</th><th>Source</th></tr></thead><tbody>${LINES.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot))).map(([c,l])=>{const st=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(l)}</td><td>${fmt(draft.lines[c]?.amount)}</td><td>${statusBadge(st)}</td><td>${esc(draft.lines[c]?.source||'')}</td></tr>`;}).join('')||'<tr><td colspan="5">No lines match this status filter.</td></tr>'}</tbody></table></div></details>`:''}<div class="t1-controls"><button type="button" data-action="back" ${draft.step===0?'disabled':''}>Back</button><button type="button" data-action="next" ${draft.step===6?'disabled':''}>Next</button></div>`;
 }
 function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
 async function request(action){const url=snapshot?.url||localStorage.getItem('ibkr_gas_url');if(!url)throw Error('Backend URL unavailable. Load investment data or configure your existing Apps Script URL.');if(!token)throw Error('Enter the existing readiness write token first.');const response=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,writeToken:token,taxpayerId:draft.taxpayer.id,year:draft.year,...(action==='saveT1PreparationDraft'?{draft,expectedRevision:revision}:{})})});const data=await response.json();if(!response.ok||!data.success)throw Error(data.error||'T1 backend request failed.');return data;}
@@ -2602,6 +2929,9 @@ function init(){
   }
 };
  host.onclick=async e=>{const b=e.target.closest('button[data-action]');if(!b||busy)return;const a=b.dataset.action;try{
+ if(a==='line-filter'){lineFilter=b.dataset.filter||'ALL';render();return;}
+ if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','foreign','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
+ if(a==='open-foreign'){draft.step=2;step2CalcView='foreign';touch();render();host.querySelector('#foreign-tax-v2')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
  if(a==='open-schedule'){draft.step=1;draft.investmentTab=8;touch();}if(a==='step'){draft.step=Number(b.dataset.index);touch();}if(a==='next'||a==='back'){draft.step=Math.max(0,Math.min(6,draft.step+(a==='next'?1:-1)));touch();}
  if(a==='switch'){const id=host.querySelector('[data-profile-id]').value.trim().toLowerCase(),name=host.querySelector('[data-profile-name]').value.trim(),year=Number(host.querySelector('[data-select-year]').value);if(!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)||!name)throw Error('Enter a stable taxpayer ID and display name.');if(id===draft.taxpayer.id&&year===draft.year){draft.taxpayer.name=name;draft.profileConfirmed=false;touch();}else if(discard()){draft=blank(year,id,name);revision=0;dirty=false;message='New in-memory draft. Load server draft if one already exists.';}refreshSuggestions();}
  if(a==='refresh'){refreshSuggestions();message='Investment suggestions refreshed; saved amounts were not overwritten.';}
@@ -2609,8 +2939,8 @@ if(a==='forget'){
  token='';
  rememberToken=false;
  storeToken('');
+ message='Token forgotten from this browser.';
 }
-message='Token forgotten from this browser.';
  if(a==='include'){const g=candidates[Number(b.dataset.index)];if(!g||g.missing||snapshot?.dividendError)throw Error('Candidate has unavailable amounts.');if(!confirm('Include/update '+g.account+' gross amount '+fmt(g.amount)+' CAD as a line 12100 component?\n\nConfirm that ALL listed distributions in this group are taxable foreign investment income, not return of capital, Canadian dividends or another income type. Otherwise cancel and add only the supported amount manually.'))return;const component={id:g.id,label:'HSBC / '+g.account+' — user-classified foreign investment income',kind:'HSBC',account:g.account,amount:g.amount,snapshot:g.snapshot,included:true},i=draft.contributions.findIndex(c=>c.id===g.id);if(i<0)draft.contributions.push(component);else draft.contributions[i]=component;touch();}
  if(a==='component'){const label=prompt('Component label, e.g. IBKR T5 foreign income or bank interest:');if(!label)return;const raw=prompt('CAD amount (use the relevant income amount, not withholding):');if(raw===null)return;const amount=parseMoney(raw);if(amount===null)throw Error('Amount is required.');draft.contributions.push({id:'manual:'+Date.now()+':'+Math.random().toString(36).slice(2,8),label,kind:'MANUAL',account:'',amount,snapshot:'',included:true});touch();}
  if(a==='remove-component'){if(confirm('Remove this component from the draft? Imported records remain unchanged.')){draft.contributions.splice(Number(b.dataset.index),1);touch();}}
