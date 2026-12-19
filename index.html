@@ -901,7 +901,7 @@
 
 <div id="ws-upload-panel" style="display:none;">
 <h4>Wealthsimple Activities CSV</h4>
-<p style="font-size:.8em;color:#aaa;margin:8px 0;">Choose a Wealthsimple activities CSV. It is previewed automatically (nothing saved), then click Confirm import. CAD activities only. TRANSFER_TF source: IBKR.</p>
+<p style="font-size:.8em;color:#aaa;margin:8px 0;">Choose a Wealthsimple activities CSV. It is previewed automatically (nothing saved), then click Confirm import. Supports CAD and USD activities (USD converted using dated Bank of Canada FXUSDCAD rates). Incoming TRANSFER_TF source: IBKR.</p>
 <input id="up-ws-file" type="file" accept=".csv,text/csv" onchange="wsFileChosen()">
 <button id="ws-clear-btn" type="button" class="btn btn-secondary" onclick="wsClearFile()">Clear file</button>
 <button id="ws-commit-btn" type="button" class="btn btn-success" onclick="wsCommitUpload()" disabled>Confirm import</button>
@@ -8926,20 +8926,21 @@ function wsRender(tab) {
   var p=wsState.preview;if(!p)return;
   var g={};p.records.forEach(function(x){(g[x.sheet]||(g[x.sheet]=[])).push(x.row);});
   var nav=document.getElementById('ws-tabs');nav.replaceChildren();
-  ['Portfolio','Transactions','Transfers', 'Reconcile','Dividends','Issues'].forEach(function(name){
+  ['Portfolio','Transactions','Transfers','Dividends','Interest','Issues'].forEach(function(name){
     var btn=document.createElement('button');btn.type='button';btn.textContent=name;
     btn.className='btn '+(tab===name?'btn-primary':'btn-secondary');
     btn.setAttribute('aria-pressed',String(tab===name));
     btn.onclick=function(){wsRender(name);};nav.appendChild(btn);
   });
   var html='<p style="color:#aaa;font-size:.8em;margin-bottom:8px;">New records only; duplicates excluded.</p>';
-  if(tab==='Transactions')html+=wsTable(['Date','Account','Action','Symbol','Qty','Price','Amount','Commission','CCY'],(g.Trades||[]).map(function(r){return [formatActivityDateTime(r),r.account,r.action,r.symbol,wsNum(r.quantity,4),wsNum(r.price,4),wsNum(r.amount,2),wsNum(r.commission,2),r.currency];}));
-  else if(tab==='Transfers')html+=wsTable(['Date','Account','Action','Amount','CCY','CAD value','From','Match'],(g.Transfers||[]).map(function(r){return [formatActivityDateTime(r),r.account,r.action,wsNum(r.amount,2),r.currency,wsNum(r.cadAmount,2),r.counterpartyBroker||'External',r.transferMatchStatus];}));
+  if(tab==='Transactions')html+=wsTable(['Date','Account','Action','Symbol','Qty','Price','Amount','Commission','CCY','FX','CAD value'],(g.Trades||[]).map(function(r){return [formatActivityDateTime(r),r.account,r.action,r.symbol,wsNum(r.quantity,4),wsNum(r.price,4),wsNum(r.amount,2),wsNum(r.commission,2),r.currency,wsNum(r.exchRate,4),wsNum(r.cadAmount,2)];}));
+  else if(tab==='Transfers')html+=wsTable(['Date','Account','Action','Amount','CCY','FX','CAD value','From','Match'],(g.Transfers||[]).map(function(r){return [formatActivityDateTime(r),r.account,r.action,wsNum(r.amount,2),r.currency,wsNum(r.exchRate,4),wsNum(r.cadAmount,2),r.counterpartyBroker||'External',r.transferMatchStatus];}));
   else if(tab==='Portfolio'){
     var pos={};(g.Trades||[]).forEach(function(r){var k=JSON.stringify([r.account,r.symbol,r.currency]);if(!pos[k])pos[k]={a:r.account,s:r.symbol,c:r.currency,q:0};pos[k].q+=(r.action==='Sell'?-1:1)*Number(r.quantity);});
     html+='<p style="color:#ffd54f;font-size:.8em;">Quantity changes only, not resulting holdings. No prices, cost basis or G/L are inferred.</p>';
     html+=wsTable(['Account','Symbol','Quantity change','CCY'],Object.keys(pos).map(function(k){var x=pos[k];return [x.a,x.s,wsNum(x.q,4),x.c];}));
-  } else if(tab==='Dividends')html+='<p>Dividend activities are not supported by this importer yet; they block import and appear under Issues.</p>';
+  } else if(tab==='Dividends')html+=wsTable(['Date','Account','Symbol','Amount','CCY','FX','CAD value'],(g.Dividends||[]).map(function(r){return [formatActivityDateTime(r),r.account,r.symbol,wsNum(r.amount,2),r.currency,wsNum(r.exchRate,4),wsNum(r.cadAmount,2)];}));
+  else if(tab==='Interest')html+=wsTable(['Date','Account','Description','Amount','CCY','FX','CAD value'],(g.Interest||[]).map(function(r){return [formatActivityDateTime(r),r.account,r.description,wsNum(r.amount,2),r.currency,wsNum(r.exchRate,4),wsNum(r.cadAmount,2)];}));
   else {html+=wsTable(['CSV row','Issue'],p.issues.map(function(x){return [x.csvRow,x.message];}));html+='<ul style="padding-left:20px;">'+(p.warnings||[]).map(function(w){return '<li>'+wsEsc(w)+'</li>';}).join('')+'</ul>';}
   document.getElementById('ws-content').innerHTML=html;
 }
@@ -8969,7 +8970,7 @@ async function wsPreviewUpload(){
 async function wsCommitUpload(){
   var p=wsState.preview;
   if(wsState.busy||!p||!p.eligible||!p.addedCount)return;
-  if(!confirm('Import '+p.addedCount+' new Wealthsimple activities into Trades/Transfers?\nDuplicates skipped: '+p.duplicateCount+'\nTRANSFER_TF is IBKR-origin; no IBKR withdrawal will be created.\nPerformance will be blocked until transfer reconciliation is implemented.'))return;
+  if(!confirm('Import '+p.addedCount+' new Wealthsimple activities into Trades/Transfers/Dividends/Interest?\nDuplicates skipped: '+p.duplicateCount+'\nIncoming TRANSFER_TF is IBKR-origin; outgoing TRANSFER_TF is marked Unverified. No IBKR counterpart will be created.'))return;
   wsBusy(true);
   var written=false;
   try{
