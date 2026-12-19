@@ -901,7 +901,7 @@
 
 <div id="ws-upload-panel" style="display:none;">
 <h4>Wealthsimple Activities CSV</h4>
-<p style="font-size:.8em;color:#aaa;margin:8px 0;">Choose a Wealthsimple activities CSV. It is previewed automatically (nothing saved), then click Confirm import. Supports CAD and USD activities (USD converted using dated Bank of Canada FXUSDCAD rates). Incoming TRANSFER_TF source: IBKR.</p>
+<p style="font-size:.8em;color:#aaa;margin:8px 0;">Choose a Wealthsimple Activities CSV or Chequing Transactions CSV (auto-detected). It is previewed automatically (nothing saved), then click Confirm import. Supports CAD and USD activities (USD converted using dated Bank of Canada FXUSDCAD rates).</p>
 <input id="up-ws-file" type="file" accept=".csv,text/csv" onchange="wsFileChosen()">
 <button id="ws-clear-btn" type="button" class="btn btn-secondary" onclick="wsClearFile()">Clear file</button>
 <button id="ws-commit-btn" type="button" class="btn btn-success" onclick="wsCommitUpload()" disabled>Confirm import</button>
