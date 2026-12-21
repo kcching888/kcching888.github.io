@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.23">
+    <meta name="version" content="5.7.24">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -1600,6 +1600,21 @@ function syncData() {
         if (btn) { btn.disabled = false; btn.innerHTML = '⟳ Sync with Google Sheets'; }
         
         console.log('Sync Complete');
+
+        // Quietly preload HSBC portfolio + unit trust NAVs in the background
+        // so switching to HSBC / All is instant (like IB and WS).
+        if (typeof loadHsbcPortfolio === 'function') {
+            loadHsbcPortfolio().catch(function(err) {
+                console.warn('Background HSBC preload failed:', err);
+            });
+        }
+        if (typeof loadHsbcUnitTrustPrices === 'function') {
+            loadHsbcUnitTrustPrices().then(function(result) {
+                if (result && result.success && result.data && result.data.prices) {
+                    window.currentPrices = Object.assign({}, window.currentPrices || {}, result.data.prices);
+                }
+            }).catch(function() {});
+        }
     })
     .catch(err => {
         console.error('Sync error:', err);
@@ -5164,113 +5179,156 @@ async function loadHsbcPrices(symbols) {
 }
 
     
-async function loadHsbcPortfolio() {
+var hsbcPortfolioInFlight = null;
+
+function hydrateHsbcPortfolioFromCache_() {
+    try {
+        var raw = localStorage.getItem('hsbc_portfolio_cache_v1');
+        if (!raw) return false;
+        var cached = JSON.parse(raw);
+        if (cached && Array.isArray(cached.accounts) && cached.accounts.length) {
+            applyHsbcPortfolioAccounts_(cached.accounts);
+            return true;
+        }
+    } catch (e) {}
+    return false;
+}
+
+function applyHsbcPortfolioAccounts_(accounts) {
+    hsbcPortfolio = {
+        accounts: accounts,
+        loaded: true,
+        error: ''
+    };
+
+    var hsbcActiveTrades = [];
+    if (String(hsbcSelectedAccount).toUpperCase() === 'ALL') {
+        accounts.forEach(function(account) {
+            var accountTrades = Array.isArray(account.trades) ? account.trades : [];
+            accountTrades.forEach(function(trade) { hsbcActiveTrades.push(trade); });
+        });
+    } else {
+        var selectedSnapshot = accounts.find(function(account) {
+            return String(account.account) === String(hsbcSelectedAccount);
+        });
+        hsbcActiveTrades = selectedSnapshot && Array.isArray(selectedSnapshot.trades)
+            ? selectedSnapshot.trades
+            : [];
+    }
+    window.hsbcActiveTrades = hsbcActiveTrades;
+
+    var accountNames = accounts.map(function(account) { return String(account.account || ''); });
+    if (
+        String(hsbcSelectedAccount).toUpperCase() !== 'ALL' &&
+        accountNames.indexOf(hsbcSelectedAccount) < 0
+    ) {
+        hsbcSelectedAccount = accountNames[0];
+    }
+    updateHsbcAccountOptions();
+}
+
+function getHsbcOpenStockSymbols_(trades) {
+    var qtyBySymbol = {};
+    (trades || []).forEach(function(trade) {
+        var sym = String(trade.symbol || '').trim();
+        if (!sym || /^U\d{4,6}$/i.test(sym)) return;
+        var qty = Number(trade.quantity) || 0;
+        var action = String(trade.action || '').trim().toUpperCase();
+        var signed = (action === 'SELL' || action === 'SOLD' || action === 'REDEMPTION')
+            ? -Math.abs(qty)
+            : Math.abs(qty);
+        qtyBySymbol[sym] = (qtyBySymbol[sym] || 0) + signed;
+    });
+    var existing = window.currentPrices || {};
+    return Object.keys(qtyBySymbol).filter(function(sym) {
+        if (qtyBySymbol[sym] <= 0.0001) return false;
+        var q = existing[sym];
+        return !(q && Number(q.price ?? q.last) > 0);
+    });
+}
+
+async function loadHsbcPortfolio(forceRefresh) {
     if (!GAS_URL) {
         hsbcPortfolio = {
             accounts: [],
             loaded: false,
             error: 'Configure the Google Sheets Web App URL first.'
         };
-
-        if(portfolioSource==='HSBC')renderHsbcPortfolio();
+        if (portfolioSource === 'HSBC') renderHsbcPortfolio();
         return hsbcPortfolio;
     }
 
-    try {
-        const url = new URL(GAS_URL);
-        url.searchParams.set('action', 'getHsbcPortfolio');
-        url.searchParams.set('account', 'ALL');
-
-        const response = await fetch(url.toString(), {
-            cache: 'no-store',
-            redirect: 'follow'
-        });
-
-        if (!response.ok) {
-            throw new Error('HTTP ' + response.status);
-        }
-
-        const data = await response.json();
-
-        if (!data || !Array.isArray(data.accounts)) {
-            throw new Error(
-                data && data.error
-                    ? data.error
-                    : 'Invalid HSBC portfolio response'
-            );
-        }
-
-        hsbcPortfolio = {
-            accounts: data.accounts,
-            loaded: true,
-            error: ''
-        };
-
-        let hsbcActiveTrades = [];
-
-        if (String(hsbcSelectedAccount).toUpperCase() === 'ALL') {
-            data.accounts.forEach(function(account) {
-                const accountTrades = Array.isArray(account.trades)
-                    ? account.trades
-                    : [];
-
-                accountTrades.forEach(function(trade) {
-                    hsbcActiveTrades.push(trade);
-                });
-            });
-        } else {
-            const selectedSnapshot = data.accounts.find(function(account) {
-                return String(account.account) === String(hsbcSelectedAccount);
-            });
-
-            hsbcActiveTrades =
-                selectedSnapshot && Array.isArray(selectedSnapshot.trades)
-                    ? selectedSnapshot.trades
-                    : [];
-        }
-
-        window.hsbcActiveTrades = hsbcActiveTrades;
-
-
-        
-        const accountNames = data.accounts.map(function(account) {
-            return String(account.account || '');
-        });
-
-        if (
-            String(hsbcSelectedAccount).toUpperCase() !== 'ALL' &&
-            accountNames.indexOf(hsbcSelectedAccount) < 0
-        ) {
-            hsbcSelectedAccount = accountNames[0];
-        }
-
-        updateHsbcAccountOptions();
-    } catch (err) {
-        hsbcPortfolio = {
-            accounts: [],
-            loaded: false,
-            error: err.message || String(err)
-        };
-
-        updateHsbcAccountOptions();
+    // Hydrate immediately from localStorage cache so HSBC renders without waiting on GAS.
+    if (!hsbcPortfolio.loaded && hydrateHsbcPortfolioFromCache_()) {
+        if (portfolioSource === 'HSBC') renderHsbcPortfolio();
     }
 
-    
-    const symbols = Array.from(
-        new Set(
-            (window.hsbcActiveTrades || [])
-                .map(function(trade) {
-                    return String(trade.symbol || '').trim();
-                })
-                .filter(Boolean)
-        )
-    );
+    if (hsbcPortfolioInFlight && !forceRefresh) {
+        return hsbcPortfolioInFlight;
+    }
 
-    await loadHsbcPrices(symbols);
+    hsbcPortfolioInFlight = (async function() {
+        try {
+            const url = new URL(GAS_URL);
+            url.searchParams.set('action', 'getHsbcPortfolio');
+            url.searchParams.set('account', 'ALL');
 
-    if(portfolioSource==='HSBC')renderHsbcPortfolio();
+            const response = await fetch(url.toString(), {
+                cache: 'no-store',
+                redirect: 'follow'
+            });
 
-    return hsbcPortfolio;
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+
+            const data = await response.json();
+
+            if (!data || !Array.isArray(data.accounts)) {
+                throw new Error(
+                    data && data.error
+                        ? data.error
+                        : 'Invalid HSBC portfolio response'
+                );
+            }
+
+            applyHsbcPortfolioAccounts_(data.accounts);
+            try {
+                localStorage.setItem('hsbc_portfolio_cache_v1', JSON.stringify({
+                    savedAt: Date.now(),
+                    accounts: data.accounts
+                }));
+            } catch (e) {}
+
+            // Render immediately with cached/existing prices; do NOT block on price fetch.
+            if (portfolioSource === 'HSBC') renderHsbcPortfolio();
+        } catch (err) {
+            if (!hsbcPortfolio.loaded) {
+                hsbcPortfolio = {
+                    accounts: [],
+                    loaded: false,
+                    error: err.message || String(err)
+                };
+                updateHsbcAccountOptions();
+            }
+        } finally {
+            hsbcPortfolioInFlight = null;
+        }
+
+        // Only fetch prices for OPEN non-unit-trust HSBC stocks that are not already priced.
+        const missingSymbols = getHsbcOpenStockSymbols_(window.hsbcActiveTrades || []);
+        if (missingSymbols.length) {
+            loadHsbcPrices(missingSymbols).then(function() {
+                if (portfolioSource === 'HSBC') scheduleHsbcRender();
+            }).catch(function(err) {
+                console.warn('HSBC open stock price fetch failed:', err);
+            });
+        }
+
+        return hsbcPortfolio;
+    })();
+
+    return hsbcPortfolioInFlight;
 }
 function updateHsbcAccountOptions() {
   const select = document.getElementById('hsbc-account');
@@ -5406,10 +5464,21 @@ function hsbcReviewBadge(status, reviewStatus) {
     return '<span class="badge">' + esc(statusText || reviewText || 'UNKNOWN') + '</span>';
 }
 
-function loadHsbcUnitTrustPrices() {
-  return new Promise(function(resolve) {
+var hsbcUnitTrustCache = { result: null, fetchedAt: 0 };
+var hsbcUnitTrustInFlight = null;
+
+function loadHsbcUnitTrustPrices(forceRefresh) {
+  var now = Date.now();
+  if (!forceRefresh && hsbcUnitTrustCache.result && (now - hsbcUnitTrustCache.fetchedAt) < 5 * 60 * 1000) {
+    return Promise.resolve(hsbcUnitTrustCache.result);
+  }
+  if (!forceRefresh && hsbcUnitTrustInFlight) {
+    return hsbcUnitTrustInFlight;
+  }
+
+  hsbcUnitTrustInFlight = new Promise(function(resolve) {
     const callbackName =
-      'hsbcUnitTrustNavCallback_' + Date.now();
+      'hsbcUnitTrustNavCallback_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
 
     const script = document.createElement('script');
     let completed = false;
@@ -5420,10 +5489,14 @@ function loadHsbcUnitTrustPrices() {
       }
 
       delete window[callbackName];
+      hsbcUnitTrustInFlight = null;
     }
 
     window[callbackName] = function(result) {
       completed = true;
+      if (result && result.success) {
+        hsbcUnitTrustCache = { result: result, fetchedAt: Date.now() };
+      }
       cleanup();
       resolve(result);
     };
@@ -5451,6 +5524,8 @@ function loadHsbcUnitTrustPrices() {
       }
     }, 15000);
   });
+
+  return hsbcUnitTrustInFlight;
 }
     
 function renderHsbcReviewQueue() {
