@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.22">
+    <meta name="version" content="5.7.23">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -7065,7 +7065,7 @@ function portfolioBasisHeading(key, label) {
 
 function getPortfolioDividendYears() {
   var year = new Date().getFullYear();
-  return [year - 2, year - 1, year];
+  return [year, year - 1, year - 2];
 }
 
 function portfolioDividendKey(account, symbol) {
