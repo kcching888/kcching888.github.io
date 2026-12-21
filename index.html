@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.24">
+    <meta name="version" content="5.7.25">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -403,6 +403,9 @@
 .port-enhanced-scroll { overflow-x:auto; max-width:100%; }
 .port-combined-wrap { overflow:visible; }
 .port-combined-table { width:100%; }
+#port-table-wrap table.portfolio-table { table-layout:auto; width:100%; }
+#port-table-wrap table.portfolio-table th,
+#port-table-wrap table.portfolio-table td { white-space:nowrap; }
 .port-combined-table thead th { position:sticky; top:var(--port-sticky-top,0px); z-index:20; background:#0f3460; }
 .port-account-totals td { border-bottom:1px solid #0f3460; }
 .port-account-totals .port-account-title td { background:#0f3460; color:#e94560; font-weight:bold; border-top:2px solid #444; }
