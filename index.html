@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.20">
+    <meta name="version" content="5.7.21">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -461,7 +461,7 @@
 <label for="port-combined-account">Account:</label>
 <select id="port-combined-account" onchange="setPortfolioAccount(this.value)" style="background:#0f3460;color:#e0e0e0;"><option value="ALL">All accounts</option></select>
 <label style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
-<input id="port-merge-stocks" type="checkbox" onchange="portMergeStocks=this.checked;refreshPortfolioSelection()">Merge same stock</label>
+<input id="port-merge-stocks" type="checkbox" checked onchange="portMergeStocks=this.checked;refreshPortfolioSelection()">Merge same stock</label>
 </span>
 <label id="hsbc-account-label" for="hsbc-account" style="display:none;font-size:0.85em;color:#aaa;">HSBC account:</label>
     <select id="hsbc-account" onchange="setHsbcAccount(this.value)" style="display:none;background:#0f3460;color:#e0e0e0;border:1px solid #1a4a8a;border-radius:4px;padding:5px 8px;">
@@ -6342,6 +6342,10 @@ function renderPositionRows(positions) {
         const oldestClass = oldestGainLoss >= 0 ? 'pos-gain' : 'pos-loss';
         const recentClass = recentGainLoss >= 0 ? 'pos-gain' : 'pos-loss';
 
+        const lastClass = (hasPrice && position.previousClose)
+            ? (change > 0 ? 'pos-gain' : (change < 0 ? 'pos-loss' : ''))
+            : '';
+
        html +=
     '<tr' + portfolioCurrencyRowAttrs(position.currency) + '>' +
     '<td>' + esc(position.symbol) + '</td>' +
@@ -6351,7 +6355,7 @@ function renderPositionRows(positions) {
                     maximumFractionDigits: 4
                 }) +
             '</td>' +
-            '<td class="text-right">' +
+            '<td class="text-right ' + lastClass + '">' +
                 (hasPrice
                     ? position.last.toLocaleString('en-CA', {
                         minimumFractionDigits: 2,
@@ -6821,7 +6825,7 @@ var acct = key.substring(dashIdx + 1);
               html += `<tr${portfolioCurrencyRowAttrs(p.currency)}>
                     <td>${esc(p.symbol)}</td>
                     <td class="text-right">${fmt(p.qty, 2)}</td>
-                    <td class="text-right">$${fmt(curP)}</td>
+                    <td class="text-right ${changePctClass}">$${fmt(curP)}</td>
                     ${portfolioNavVisible ? `<td class="text-right">$${Number.isFinite(Number(quote.nav)) && Number(quote.nav) > 0 ? fmt(Number(quote.nav)) : '&mdash;'}</td>` : ''}
                     <td class="text-right ${changePctClass}">$${fmt(changeAbs)}</td>
                     <td class="text-right ${changePctClass}">${fmt(changePct, 2)}%</td>
@@ -9106,7 +9110,7 @@ function formatActivityDateTime(record) {
 }
 
 var portCombinedAccount='ALL';
-var portMergeStocks=false;
+var portMergeStocks=true;
 function portGroupStocks(positions,merge){
  var result={};
  positions.forEach(function(p){
@@ -9275,7 +9279,8 @@ function portRenderCombinedStocks(){
   var label=portMergeStocks?Array.from(new Set(g.members.map(function(p){return brokerByAccount[p.account]||'IBKR';}))).join(' + '):String(g.members[0].account||'');
   var breakdown='<details><summary>'+esc(label)+'</summary>'+
   '<table><thead><tr><th>Account</th><th>Qty</th><th>FIFO basis</th><th>Recorded ACB</th></tr></thead><tbody>'+g.members.map(function(p){return '<tr><td>'+esc((brokerByAccount[p.account]||'IBKR')+' · '+p.account)+'</td><td>'+number(Number(p.qty),4)+'</td><td>'+number((p.fifoLots||[]).reduce(function(s,l){return s+Number(l.c);},0))+'</td><td>'+number(Number(p.acbTotalCost))+'</td></tr>';}).join('')+'</tbody></table></details>';
-  html+='<tr'+portfolioCurrencyRowAttrs(g.currency)+'><td>'+esc(g.symbol)+(g.gap?'<br><small>Basis incomplete</small>':'')+'</td><td>'+breakdown+'</td>'+td(number(g.qty,4))+td(number(known?price:NaN))+(portfolioNavVisible?td(Number.isFinite(Number(quote.nav))&&Number(quote.nav)>0?number(Number(quote.nav)):'—'):'')+td(number(change))+td(hasPrev?number(change/prev*100)+'%':'—')+td(number(daily),daily>=0?'pos-gain':'pos-loss')+td(number(mv))+
+  var lastCls=hasPrev?(change>0?'pos-gain':(change<0?'pos-loss':'')):'';
+  html+='<tr'+portfolioCurrencyRowAttrs(g.currency)+'><td>'+esc(g.symbol)+(g.gap?'<br><small>Basis incomplete</small>':'')+'</td><td>'+breakdown+'</td>'+td(number(g.qty,4))+td(number(known?price:NaN),lastCls)+(portfolioNavVisible?td(Number.isFinite(Number(quote.nav))&&Number(quote.nav)>0?number(Number(quote.nav)):'—'):'')+td(number(change))+td(hasPrev?number(change/prev*100)+'%':'—')+td(number(daily),daily>=0?'pos-gain':'pos-loss')+td(number(mv))+
   td(g.gap?'—':number(g.qty?g.fifo/g.qty:NaN,3))+td(g.gap?'—':number(g.fifo),'','data-port-basis-detail="ibkrFifo"')+td(g.gap?'—':number(mv-g.fifo),known?(mv-g.fifo>=0?'pos-gain':'pos-loss'):'','data-port-basis-detail="ibkrFifo"')+
   td(g.gap?'—':number(g.qty?g.acb/g.qty:NaN,3))+td(g.gap?'—':number(g.acb),'','data-port-basis-detail="ibkrAcb"')+td(g.gap?'—':number(mv-g.acb),known?(mv-g.acb>=0?'pos-gain':'pos-loss'):'','data-port-basis-detail="ibkrAcb"')+'<td class="port-currency-label">'+esc(g.currency)+'</td>'+portfolioDividendCells(index,'__MERGED__',g.symbol)+'</tr>';
   var t=totals[g.currency]||(totals[g.currency]={mv:0,complete:true});if(known)t.mv+=mv;else t.complete=false;
