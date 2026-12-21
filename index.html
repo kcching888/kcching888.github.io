@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.25">
+    <meta name="version" content="5.7.26">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -7391,7 +7391,6 @@ function renderTransferSummary(data) {
     const summaryWrap = $('transfer-summary-wrap');
     if (!summaryWrap) return;
 
-    const accTotals = {};
     var fmtMoney = function(num) {
         var val = parseFloat(num) || 0;
         return '$' + val.toLocaleString(undefined, {
@@ -7400,43 +7399,83 @@ function renderTransferSummary(data) {
         });
     };
 
+    const byInstitution = {};
     data.forEach(t => {
-        const acc = t.account || 'Unknown';
+        const acc = String(t.account || 'Unknown').trim() || 'Unknown';
+        const rawBroker = typeof wsBroker === 'function'
+            ? String(wsBroker(t) || 'IBKR').toUpperCase()
+            : String(t.broker || t.source || 'IBKR').toUpperCase();
+        const inst = rawBroker === 'WEALTHSIMPLE' ? 'WS' : (rawBroker === 'HSBC' ? 'HSBC' : rawBroker);
         const cadAmt = parseFloat(t.cadAmount || 0);
 
-        if (!accTotals[acc]) {
-            accTotals[acc] = { deposit: 0, withdrawal: 0, net: 0 };
+        if (!byInstitution[inst]) {
+            byInstitution[inst] = { accounts: {}, net: 0 };
+        }
+        if (!byInstitution[inst].accounts[acc]) {
+            byInstitution[inst].accounts[acc] = { deposit: 0, withdrawal: 0, net: 0 };
         }
 
         if (cadAmt > 0) {
-            accTotals[acc].deposit += cadAmt;
+            byInstitution[inst].accounts[acc].deposit += cadAmt;
         } else {
-            accTotals[acc].withdrawal += Math.abs(cadAmt);
+            byInstitution[inst].accounts[acc].withdrawal += Math.abs(cadAmt);
         }
 
-        accTotals[acc].net = accTotals[acc].deposit - accTotals[acc].withdrawal;
+        byInstitution[inst].accounts[acc].net =
+            byInstitution[inst].accounts[acc].deposit -
+            byInstitution[inst].accounts[acc].withdrawal;
+        byInstitution[inst].net += cadAmt;
+    });
+
+    const instOrder = ['IBKR', 'WS', 'HSBC'];
+    const institutions = Object.keys(byInstitution).sort(function(a, b) {
+        const ia = instOrder.indexOf(a);
+        const ib = instOrder.indexOf(b);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return a.localeCompare(b);
     });
 
     let html = '<h3>Account Summary (CAD)</h3>' +
-               '<table class="portfolio-table" style="width: 100%;"><thead><tr>' +
+               '<table class="portfolio-table" style="width:100%;table-layout:auto;"><thead><tr>' +
+               '<th>Institution</th>' +
                '<th>Account</th>' +
                '<th class="text-right">Total Deposit</th>' +
                '<th class="text-right">Total Withdrawal</th>' +
                '<th class="text-right">Net Total</th>' +
+               '<th class="text-right" style="border-left:2px solid #444;">Institution Total</th>' +
                '</tr></thead><tbody>';
 
-    for (const acc in accTotals) {
-        const netClass = accTotals[acc].net >= 0 ? 'text-success' : 'text-danger';
+    institutions.forEach(function(inst, instIdx) {
+        const group = byInstitution[inst];
+        const accNames = Object.keys(group.accounts).sort();
+        const instClass = group.net >= 0 ? 'text-success' : 'text-danger';
+        const borderTop = instIdx > 0 ? 'border-top:2px solid #444;' : '';
 
-        html += `<tr>
-            <td>${esc(acc)}</td>
-            <td class="text-right text-success">${fmtMoney(accTotals[acc].deposit)}</td>
-            <td class="text-right text-danger">${fmtMoney(accTotals[acc].withdrawal)}</td>
-            <td class="text-right ${netClass}">${fmtMoney(accTotals[acc].net)}</td>
-        </tr>`;
-    }
+        accNames.forEach(function(acc, idx) {
+            const totals = group.accounts[acc];
+            const netClass = totals.net >= 0 ? 'text-success' : 'text-danger';
+            const rowStyle = idx === 0 && borderTop ? ` style="${borderTop}"` : '';
+
+            html += `<tr${rowStyle}>` +
+                (idx === 0
+                    ? `<td rowspan="${accNames.length}" style="vertical-align:middle;font-weight:bold;">${esc(inst)}</td>`
+                    : '') +
+                `<td>${esc(acc)}</td>` +
+                `<td class="text-right text-success">${fmtMoney(totals.deposit)}</td>` +
+                `<td class="text-right text-danger">${fmtMoney(totals.withdrawal)}</td>` +
+                `<td class="text-right ${netClass}">${fmtMoney(totals.net)}</td>` +
+                (idx === 0
+                    ? `<td rowspan="${accNames.length}" class="text-right ${instClass}" style="vertical-align:middle;font-weight:bold;border-left:2px solid #444;">${fmtMoney(group.net)}</td>`
+                    : '') +
+                `</tr>`;
+        });
+    });
 
     html += '</tbody></table>';
+    summaryWrap.style.width = 'auto';
+    summaryWrap.style.maxWidth = '100%';
     summaryWrap.innerHTML = html;
 }
 
