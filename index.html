@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.27">
+    <meta name="version" content="5.7.28">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -7248,6 +7248,42 @@ function portfolioDividendCells(index, account, symbol) {
 
 
 
+function portfolioDividendTotalCells(index, account, symbols) {
+  var years = getPortfolioDividendYears();
+  var totalsByYear = Object.create(null);
+  years.forEach(function(year) { totalsByYear[year] = Object.create(null); });
+
+  (symbols || []).forEach(function(symbol) {
+    var record = index[portfolioDividendKey(account, symbol)] || {};
+    years.forEach(function(year) {
+      var amounts = record[year] || {};
+      Object.keys(amounts).forEach(function(currency) {
+        totalsByYear[year][currency] = (totalsByYear[year][currency] || 0) + amounts[currency];
+      });
+    });
+  });
+
+  return years.map(function(year) {
+    var amounts = totalsByYear[year] || {};
+    var currencies = Object.keys(amounts).sort();
+    var text = currencies.length
+      ? currencies.map(function(currency) {
+          return amounts[currency].toLocaleString('en-CA', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+          });
+        }).join('<br>')
+      : '&mdash;';
+    var currencyDetail = currencies.map(function(currency) {
+      return currency + ' ' + amounts[currency].toLocaleString('en-CA', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    }).join(' | ');
+    return '<td class="text-right port-dividend" style="font-weight:bold;" data-div-currency-detail="' + esc(currencyDetail) + '">' + text + '</td>';
+  }).join('');
+}
+
 function enhancePortfolioTables_(root, source) {
   if (!root) return;
   var rows;
@@ -7295,9 +7331,17 @@ function enhancePortfolioTables_(root, source) {
     var account = source === 'HSBC' ? '__HSBC_VISIBLE__'
       : accountKey(table.dataset.portAccount);
     var detailMap = {8: fifo, 9: fifo, 11: acb, 12: acb};
+    var tableSymbols = [];
     Array.from(table.rows).forEach(function(row) {
       var isHeader = row === head;
       var isHolding = !isHeader && !row.classList.contains('total-row') &&
+        row.cells.length === 14;
+      if (isHolding) tableSymbols.push(row.cells[0].textContent.trim());
+    });
+    Array.from(table.rows).forEach(function(row) {
+      var isHeader = row === head;
+      var isTotal = row.classList.contains('total-row');
+      var isHolding = !isHeader && !isTotal &&
         row.cells.length === 14;
       var symbol = isHolding ? row.cells[0].textContent.trim() : '';
       var logicalColumn = 0;
@@ -7323,6 +7367,7 @@ function enhancePortfolioTables_(root, source) {
       row.insertAdjacentHTML('beforeend', isHeader
         ? portfolioDividendHeadings()
         : isHolding ? portfolioDividendCells(index, account, symbol)
+        : isTotal ? portfolioDividendTotalCells(index, account, tableSymbols)
         : '<td></td><td></td><td></td>');
     });
     table.querySelectorAll('.port-dividend').forEach(function(cell) {
