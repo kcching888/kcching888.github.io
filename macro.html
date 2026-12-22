@@ -1,0 +1,1088 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Economic &amp; Macro Dashboard</title>
+  <style>
+    :root {
+      --bg: #1a1a2e;
+      --surface: #16213e;
+      --surface-2: #0f3460;
+      --border: #1e4278;
+      --text: #e0e0e0;
+      --muted: #9eb0c8;
+      --accent: #e94560;
+      --green: #4caf50;
+      --red: #f44336;
+      --amber: #ffd54f;
+      --blue: #64b5f6;
+      --purple: #b39ddb;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.45;
+    }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .header {
+      background: var(--surface);
+      padding: 15px 22px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 2px solid var(--surface-2);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+    .header h1 { color: var(--accent); font-size: 1.35em; display: flex; align-items: center; gap: 10px; }
+    .header-sub { font-size: 0.8em; color: var(--muted); }
+    .header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 7px 12px;
+      font-size: 0.82em;
+      background: var(--surface-2);
+      color: #fff;
+      transition: background 0.15s;
+    }
+    .btn:hover { background: #1a4a8a; }
+    .btn-accent { background: var(--accent); border-color: var(--accent); }
+    .btn-accent:hover { background: #cf3650; }
+    .btn-ghost { background: transparent; color: var(--muted); }
+    .btn-ghost:hover { color: #fff; background: rgba(255,255,255,0.06); }
+
+    .container { max-width: 1480px; margin: 0 auto; padding: 18px 22px 48px; }
+
+    .banner {
+      background: rgba(15, 52, 96, 0.55);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--amber);
+      border-radius: 6px;
+      padding: 10px 14px;
+      font-size: 0.82em;
+      color: var(--muted);
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .banner strong { color: var(--amber); }
+
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 0.74em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.4em; font-weight: bold; margin: 4px 0 2px; font-family: 'Courier New', monospace; }
+    .kpi-note { font-size: 0.78em; color: var(--muted); }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .pill-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      cursor: pointer;
+      padding: 6px 12px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.8em;
+      transition: all 0.15s;
+    }
+    .pill.active, .pill:hover { background: var(--surface-2); color: #fff; border-color: var(--blue); }
+    .pill.active { background: var(--accent); border-color: var(--accent); }
+    .search-input {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 6px 12px;
+      font-size: 0.84em;
+      min-width: 220px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(410px, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 520px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .card-title { font-size: 1em; font-weight: bold; color: #fff; }
+    .card-cat { font-size: 0.72em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 2px; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 12px;
+      font-size: 0.72em;
+      font-weight: bold;
+      white-space: nowrap;
+    }
+    .badge-red { background: rgba(244,67,54,0.18); color: #ff8a80; border: 1px solid rgba(244,67,54,0.35); }
+    .badge-amber { background: rgba(255,213,79,0.16); color: var(--amber); border: 1px solid rgba(255,213,79,0.35); }
+    .badge-green { background: rgba(76,175,80,0.18); color: #81c784; border: 1px solid rgba(76,175,80,0.35); }
+    .badge-blue { background: rgba(100,181,246,0.18); color: var(--blue); border: 1px solid rgba(100,181,246,0.35); }
+
+    .metrics-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: baseline;
+    }
+    .metric-big { font-size: 1.55em; font-weight: bold; font-family: 'Courier New', monospace; }
+    .metric-sub { font-size: 0.8em; color: var(--muted); }
+    .metric-pair { display: flex; flex-direction: column; }
+    .metric-pair .lbl { font-size: 0.7em; color: var(--muted); text-transform: uppercase; }
+    .metric-pair .val { font-size: 1.05em; font-weight: bold; font-family: 'Courier New', monospace; }
+
+    .viz-box {
+      background: rgba(10, 20, 42, 0.55);
+      border: 1px solid rgba(30, 66, 120, 0.7);
+      border-radius: 6px;
+      padding: 10px 12px;
+    }
+    .viz-caption {
+      font-size: 0.74em;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .meter-track {
+      position: relative;
+      height: 12px;
+      background: #0c1933;
+      border-radius: 6px;
+      overflow: hidden;
+      margin: 6px 0;
+    }
+    .meter-fill { height: 100%; border-radius: 6px; transition: width 0.25s; }
+    .meter-zone {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      background: rgba(255, 213, 79, 0.28);
+      border-left: 1px dashed var(--amber);
+      border-right: 1px dashed var(--amber);
+    }
+    .meter-pin {
+      position: absolute;
+      top: -2px;
+      bottom: -2px;
+      width: 3px;
+      background: #fff;
+      border-radius: 2px;
+      box-shadow: 0 0 4px rgba(0,0,0,0.8);
+    }
+
+    .pce-checks {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .pce-box {
+      background: #0c1933;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      text-align: center;
+      font-family: 'Courier New', monospace;
+    }
+    .pce-box.cool { border-color: var(--green); background: rgba(76,175,80,0.14); }
+    .pce-box.hot { border-color: var(--red); background: rgba(244,67,54,0.12); }
+    .pce-box .m-lbl { font-size: 0.72em; color: var(--muted); font-family: Arial, sans-serif; }
+    .pce-box .m-val { font-size: 1.05em; font-weight: bold; margin-top: 2px; }
+
+    .card-desc { font-size: 0.82em; color: #cbd5e1; }
+    .card-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      border-top: 1px solid rgba(30, 66, 120, 0.55);
+      padding-top: 8px;
+      margin-top: auto;
+      font-size: 0.76em;
+      color: var(--muted);
+    }
+    .links { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .c-red { color: var(--red); }
+    .c-green { color: var(--green); }
+    .c-amber { color: var(--amber); }
+    .c-blue { color: var(--blue); }
+
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.72);
+      z-index: 100;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+    .modal-overlay.show { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px;
+      width: 100%;
+      max-width: 520px;
+      max-height: 85vh;
+      overflow-y: auto;
+    }
+    .modal h3 { color: var(--accent); margin-bottom: 12px; }
+    .fg { margin-bottom: 10px; }
+    .fg label { display: block; font-size: 0.8em; color: var(--muted); margin-bottom: 4px; }
+    .fg input, .fg select, .fg textarea {
+      width: 100%;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 7px 9px;
+      font-size: 0.85em;
+    }
+    .fg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .matrix {
+      margin-top: 22px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    .matrix h3 { padding: 14px 16px 8px; color: var(--accent); font-size: 1em; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82em; }
+    th, td { padding: 9px 12px; border-bottom: 1px solid rgba(30, 66, 120, 0.55); text-align: left; }
+    thead th { background: var(--surface-2); color: #fff; white-space: nowrap; }
+    tr:hover td { background: rgba(255,255,255,0.03); }
+    .mono { font-family: 'Courier New', monospace; }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <div>
+    <h1>Economic &amp; Macro Dashboard</h1>
+    <div class="header-sub">Key indicators for rates, equity competition, liquidity, China recovery, AI capex &amp; gold &middot; <span id="last-updated"></span></div>
+  </div>
+  <div class="header-actions">
+    <a class="btn btn-ghost" href="index.html">&larr; Portfolio</a>
+    <a class="btn btn-ghost" href="tax.html">CRA Tax</a>
+    <button class="btn" onclick="exportMacroJson()">Export JSON</button>
+    <button class="btn" onclick="document.getElementById('import-file').click()">Import JSON</button>
+    <input id="import-file" type="file" accept="application/json" style="display:none" onchange="importMacroJson(this)">
+    <button class="btn btn-accent" onclick="resetDefaults()">Reset Baseline</button>
+  </div>
+</div>
+
+<div class="container">
+  <div class="banner">
+    <span><strong>Data note:</strong> Seeded with the baseline benchmarks from your brief (Core PCE &gt;3%, US yields 4%–5%, Debt ~$41.1T, CB gold 321t Q3 2026). Fields labeled <em>Edit to update</em> let you enter the latest release figures — saved automatically in your browser (<code>localStorage</code>) with direct links to FRED / ECB / NBS / WGC.</span>
+    <span id="save-state"></span>
+  </div>
+
+  <div class="kpi-strip" id="kpi-strip"></div>
+
+  <div class="controls">
+    <div class="pill-bar" id="cat-pills"></div>
+    <input class="search-input" id="search-box" type="search" placeholder="Filter indicators or themes..." oninput="renderAll()">
+  </div>
+
+  <div class="grid" id="cards-grid"></div>
+
+  <div class="matrix">
+    <h3>Cross-Asset Watchlist Summary</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Indicator</th>
+          <th>Current / Watch Level</th>
+          <th>Signal</th>
+          <th>Key Portfolio Impact</th>
+          <th>Last Note Date</th>
+        </tr>
+      </thead>
+      <tbody id="summary-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="modal-overlay" id="edit-modal">
+  <div class="modal">
+    <h3 id="edit-title">Update Indicator</h3>
+    <div id="edit-fields"></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeEditModal()">Cancel</button>
+      <button class="btn btn-accent" onclick="saveEditModal()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var STORAGE_KEY = 'macro_dashboard_state_v1';
+
+  var DEFAULT_STATE = {
+    updatedAt: '2026-12-22',
+    indicators: {
+      pce: {
+        cat: 'Inflation & Rates',
+        title: 'Core PCE Inflation',
+        badge: 'Elevated (>3%)',
+        badgeType: 'red',
+        yoy: 3.1,
+        target: 2.0,
+        mom1: 0.31,
+        mom2: 0.28,
+        mom3: 0.27,
+        momLabels: ['M-2', 'M-1', 'Latest'],
+        statusNote: 'Need 3 consecutive monthly gains < 0.25% to signal rate-hike pressure is cooling.',
+        impact: 'Rates, growth equities, gold',
+        asOf: 'Brief baseline',
+        fields: [
+          { key: 'yoy', label: 'Core PCE YoY (%)', type: 'number', step: '0.01' },
+          { key: 'mom1', label: 'Month -2 MoM (%)', type: 'number', step: '0.01' },
+          { key: 'mom2', label: 'Month -1 MoM (%)', type: 'number', step: '0.01' },
+          { key: 'mom3', label: 'Latest Month MoM (%)', type: 'number', step: '0.01' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'FRED PCEPILFE', url: 'https://fred.stlouisfed.org/series/PCEPILFE' },
+          { label: 'BEA PCE Release', url: 'https://www.bea.gov/data/personal-consumption-expenditures-price-index' }
+        ]
+      },
+      fed: {
+        cat: 'Inflation & Rates',
+        title: 'Fed Funds Rate & Dot Plot',
+        badge: 'Hike Watch',
+        badgeType: 'amber',
+        fedRate: null,
+        dotNextYear: null,
+        dotLongRun: null,
+        realRate10y: null,
+        statusNote: 'Guides expectations for potential additional hikes alongside real interest rates (a key driver for gold).',
+        impact: 'USD, equities, gold real yield',
+        asOf: 'Edit to update',
+        fields: [
+          { key: 'fedRate', label: 'Fed Funds Effective (%)', type: 'number', step: '0.05' },
+          { key: 'dotNextYear', label: 'Median Dot — Next Year (%)', type: 'number', step: '0.05' },
+          { key: 'dotLongRun', label: 'Median Dot — Longer Run (%)', type: 'number', step: '0.05' },
+          { key: 'realRate10y', label: '10Y TIPS Real Yield (%)', type: 'number', step: '0.01' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'FRED FEDFUNDS', url: 'https://fred.stlouisfed.org/series/FEDFUNDS' },
+          { label: 'FRED DFII10 (Real Yield)', url: 'https://fred.stlouisfed.org/series/DFII10' },
+          { label: 'FOMC Dot Plot', url: 'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm' }
+        ]
+      },
+      ust: {
+        cat: 'Inflation & Rates',
+        title: 'U.S. Long-Term Treasury Yields',
+        badge: '4%–5% Competition Zone',
+        badgeType: 'amber',
+        y10: 4.5,
+        y30: 4.75,
+        zoneLow: 4.0,
+        zoneHigh: 5.0,
+        statusNote: 'Yields in the 4%–5% range directly compete with equities for capital and weigh on long-duration valuations.',
+        impact: 'Equity multiples, bond allocation',
+        asOf: 'Brief range (4%–5%)',
+        fields: [
+          { key: 'y10', label: '10Y Treasury Yield (%)', type: 'number', step: '0.01' },
+          { key: 'y30', label: '30Y Treasury Yield (%)', type: 'number', step: '0.01' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'FRED DGS10', url: 'https://fred.stlouisfed.org/series/DGS10' },
+          { label: 'FRED DGS30', url: 'https://fred.stlouisfed.org/series/DGS30' }
+        ]
+      },
+      spread_useu: {
+        cat: 'Inflation & Rates',
+        title: 'U.S.–Europe Rate Differential',
+        badge: 'USD Driver',
+        badgeType: 'blue',
+        usRate: null,
+        ecbRate: null,
+        eurUsd: null,
+        statusNote: 'Positive US − Eurozone differential supports USD strength against the euro; narrowing relieves FX pressure.',
+        impact: 'DXY / EURUSD, international stocks',
+        asOf: 'Edit to update',
+        fields: [
+          { key: 'usRate', label: 'U.S. Policy / 2Y Yield (%)', type: 'number', step: '0.01' },
+          { key: 'ecbRate', label: 'ECB Policy / 2Y Yield (%)', type: 'number', step: '0.01' },
+          { key: 'eurUsd', label: 'EUR/USD Spot', type: 'number', step: '0.001' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'FRED DGS2', url: 'https://fred.stlouisfed.org/series/DGS2' },
+          { label: 'ECB Key Rates', url: 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/key_ecb_interest_rates/html/index.en.html' },
+          { label: 'FRED DEXUSEU', url: 'https://fred.stlouisfed.org/series/DEXUSEU' }
+        ]
+      },
+      gdp: {
+        cat: 'Growth & Energy',
+        title: 'U.S. GDP Growth & AI Share',
+        badge: '~50% AI-Driven',
+        badgeType: 'blue',
+        gdpTotal: null,
+        aiSharePct: 50,
+        statusNote: 'Roughly half of current GDP growth is tied to AI investment — making headline growth sensitive to any capex pullback.',
+        impact: 'Growth concentration, tech earnings',
+        asOf: 'Brief baseline (~50% AI)',
+        fields: [
+          { key: 'gdpTotal', label: 'Real GDP Growth (Ann. %)', type: 'number', step: '0.1' },
+          { key: 'aiSharePct', label: 'AI Investment Share of Growth (%)', type: 'number', step: '1' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'FRED GDPC1', url: 'https://fred.stlouisfed.org/series/GDPC1' },
+          { label: 'Atlanta Fed GDPNow', url: 'https://www.atlantafed.org/cqer/research/gdpnow' }
+        ]
+      },
+      oil: {
+        cat: 'Growth & Energy',
+        title: 'Oil Prices (Conflict Inflation)',
+        badge: 'Inflation Risk',
+        badgeType: 'red',
+        wti: null,
+        brent: null,
+        elevatedLevel: 80,
+        statusNote: 'Watched for how ongoing geopolitical conflict keeps energy costs and headline inflation elevated.',
+        impact: 'Headline CPI/PCE, rate path, energy stocks',
+        asOf: 'Edit to update',
+        fields: [
+          { key: 'wti', label: 'WTI Crude (USD/bbl)', type: 'number', step: '0.1' },
+          { key: 'brent', label: 'Brent Crude (USD/bbl)', type: 'number', step: '0.1' },
+          { key: 'elevatedLevel', label: 'Alert Threshold (USD/bbl)', type: 'number', step: '1' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'FRED DCOILWTICO', url: 'https://fred.stlouisfed.org/series/DCOILWTICO' },
+          { label: 'FRED DCOILBRENTEU', url: 'https://fred.stlouisfed.org/series/DCOILBRENTEU' }
+        ]
+      },
+      debt: {
+        cat: 'Liquidity & Debt',
+        title: 'U.S. Debt Ceiling & TGA Balance',
+        badge: 'Near $41.1T',
+        badgeType: 'amber',
+        debtT: 41.1,
+        ceilingT: 41.1,
+        tgaB: null,
+        tgaMode: 'Drawing',
+        statusNote: 'Drawing down the Treasury General Account (TGA) temporarily adds market liquidity; refilling it afterward drains cash.',
+        impact: 'Dollar liquidity, risk assets, T-bills',
+        asOf: 'Brief baseline ($41.1T)',
+        fields: [
+          { key: 'debtT', label: 'Total Public Debt ($T)', type: 'number', step: '0.01' },
+          { key: 'ceilingT', label: 'Debt Ceiling ($T)', type: 'number', step: '0.01' },
+          { key: 'tgaB', label: 'TGA Cash Balance ($B)', type: 'number', step: '1' },
+          { key: 'tgaMode', label: 'TGA Phase', type: 'select', options: ['Drawing', 'Stable', 'Refilling'] },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'FRED WTREGEN (TGA)', url: 'https://fred.stlouisfed.org/series/WTREGEN' },
+          { label: 'Fiscal Data Debt', url: 'https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/' }
+        ]
+      },
+      china_m: {
+        cat: 'China',
+        title: 'China M1 & M2 Money Supply',
+        badge: 'HK Liquidity Watch',
+        badgeType: 'blue',
+        m1: null,
+        m2: null,
+        statusNote: 'Tracks whether money supply is turning into real spending (narrowing negative M1−M2 gap) and flowing back into Hong Kong stocks.',
+        impact: 'HSBC HK stocks, China/EM equities',
+        asOf: 'Edit to update',
+        fields: [
+          { key: 'm1', label: 'China M1 YoY (%)', type: 'number', step: '0.1' },
+          { key: 'm2', label: 'China M2 YoY (%)', type: 'number', step: '0.1' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'PBOC Data', url: 'https://www.pbc.gov.cn/en/3688247/index.html' },
+          { label: 'FRED MYAGM2CNM189N', url: 'https://fred.stlouisfed.org/series/MYAGM2CNM189N' }
+        ]
+      },
+      china_demand: {
+        cat: 'China',
+        title: 'China Inflation & Domestic Demand',
+        badge: 'Recovery Check',
+        badgeType: 'amber',
+        cpi: null,
+        ppi: null,
+        retailSales: null,
+        statusNote: 'Paired with M1/M2 to verify whether mainland consumer recovery is durable rather than policy-only stimulus.',
+        impact: 'HK dividend stocks, commodities, CNH',
+        asOf: 'Edit to update',
+        fields: [
+          { key: 'cpi', label: 'China CPI YoY (%)', type: 'number', step: '0.1' },
+          { key: 'ppi', label: 'China PPI YoY (%)', type: 'number', step: '0.1' },
+          { key: 'retailSales', label: 'Retail Sales YoY (%)', type: 'number', step: '0.1' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'NBS China Releases', url: 'https://www.stats.gov.cn/english/' },
+          { label: 'FRED CPALTT01CNM659N', url: 'https://fred.stlouisfed.org/series/CPALTT01CNM659N' }
+        ]
+      },
+      ai_capex: {
+        cat: 'AI & Gold',
+        title: 'Corporate AI Capex & Free Cash Flow',
+        badge: 'FCF Watch',
+        badgeType: 'amber',
+        capexB: null,
+        fcfB: null,
+        trend: 'Sustaining',
+        statusNote: 'Monitoring whether mega-cap tech firms sustain AI spending or pull back if free cash flow turns negative.',
+        impact: 'Mega-cap tech, semis, US GDP growth',
+        asOf: 'Edit to update',
+        fields: [
+          { key: 'capexB', label: 'Hyperscaler AI Capex ($B/yr)', type: 'number', step: '1' },
+          { key: 'fcfB', label: 'Combined Free Cash Flow ($B/yr)', type: 'number', step: '1' },
+          { key: 'trend', label: 'Capex Trend', type: 'select', options: ['Accelerating', 'Sustaining', 'Pulling back'] },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'Credit Spread (FRED)', url: 'https://fred.stlouisfed.org/series/BAMLH0A0HYM2' }
+        ]
+      },
+      gold_cb: {
+        cat: 'AI & Gold',
+        title: 'Central Bank Gold Purchases',
+        badge: 'Floor: 321t (Q3 2026)',
+        badgeType: 'green',
+        q3_2026: 321,
+        q2_2026: null,
+        q1_2026: null,
+        q4_2026: null,
+        statusNote: 'Central bank buying of 321 tonnes in Q3 2026 acts as a structural demand floor on gold pullbacks.',
+        impact: 'Gold (GLD), miners, real-rate hedge',
+        asOf: 'Q3 2026: 321t (brief)',
+        fields: [
+          { key: 'q1_2026', label: 'Q1 2026 (tonnes)', type: 'number', step: '1' },
+          { key: 'q2_2026', label: 'Q2 2026 (tonnes)', type: 'number', step: '1' },
+          { key: 'q3_2026', label: 'Q3 2026 (tonnes)', type: 'number', step: '1' },
+          { key: 'q4_2026', label: 'Q4 2026 (tonnes)', type: 'number', step: '1' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'World Gold Council Data', url: 'https://www.gold.org/goldhub/data' }
+        ]
+      }
+    }
+  };
+
+  var CATEGORIES = ['All', 'Inflation & Rates', 'Growth & Energy', 'Liquidity & Debt', 'China', 'AI & Gold'];
+  var activeCategory = 'All';
+  var editingKey = null;
+  var state = loadState();
+
+  function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function num(v, d) {
+    if (v === null || v === undefined || v === '' || !isFinite(Number(v))) return '—';
+    return Number(v).toFixed(d == null ? 2 : d);
+  }
+  function isSet(v) { return v !== null && v !== undefined && v !== '' && isFinite(Number(v)); }
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.indicators) {
+          var merged = clone(DEFAULT_STATE);
+          merged.updatedAt = parsed.updatedAt || merged.updatedAt;
+          Object.keys(merged.indicators).forEach(function (k) {
+            if (parsed.indicators[k]) {
+              merged.indicators[k] = Object.assign({}, merged.indicators[k], parsed.indicators[k], {
+                fields: DEFAULT_STATE.indicators[k].fields,
+                links: DEFAULT_STATE.indicators[k].links
+              });
+            }
+          });
+          return merged;
+        }
+      }
+    } catch (e) {}
+    return clone(DEFAULT_STATE);
+  }
+
+  function persistState() {
+    state.updatedAt = new Date().toISOString().slice(0, 10);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      var el = document.getElementById('save-state');
+      if (el) el.textContent = 'Saved locally ' + state.updatedAt;
+    } catch (e) {}
+  }
+
+  function countCoolPceMonths(p) {
+    return [p.mom1, p.mom2, p.mom3].filter(function (v) { return isSet(v) && Number(v) < 0.25; }).length;
+  }
+
+  function renderKpis() {
+    var p = state.indicators.pce;
+    var coolCount = countCoolPceMonths(p);
+    var u = state.indicators.ust;
+    var d = state.indicators.debt;
+    var g = state.indicators.gold_cb;
+    var sp = state.indicators.spread_useu;
+    var hasSpread = isSet(sp.usRate) && isSet(sp.ecbRate);
+    var spreadVal = hasSpread ? (Number(sp.usRate) - Number(sp.ecbRate)) : null;
+
+    var kpis = [
+      {
+        label: 'Core PCE YoY',
+        val: isSet(p.yoy) ? num(p.yoy, 2) + '%' : '—',
+        cls: isSet(p.yoy) && p.yoy >= 3 ? 'c-red' : isSet(p.yoy) && p.yoy <= 2 ? 'c-green' : 'c-amber',
+        note: 'Cool MoM (<0.25%): ' + coolCount + '/3 months'
+      },
+      {
+        label: 'US 10Y / 30Y Yields',
+        val: (isSet(u.y10) ? num(u.y10, 2) + '%' : '—') + ' / ' + (isSet(u.y30) ? num(u.y30, 2) + '%' : '—'),
+        cls: (isSet(u.y10) && u.y10 >= 4 && u.y10 <= 5) ? 'c-amber' : (isSet(u.y10) && u.y10 > 5 ? 'c-red' : 'c-green'),
+        note: 'Equity competition band: 4%–5%'
+      },
+      {
+        label: 'US–EU Rate Diff',
+        val: hasSpread ? (spreadVal >= 0 ? '+' : '') + num(spreadVal, 2) + ' pp' : 'Edit',
+        cls: hasSpread ? (spreadVal > 0 ? 'c-blue' : 'c-amber') : '',
+        note: hasSpread ? (spreadVal > 0 ? 'Supports USD vs EUR' : 'Favors EUR strength') : 'Add US & ECB rates'
+      },
+      {
+        label: 'US Debt vs Ceiling',
+        val: isSet(d.debtT) ? '$' + num(d.debtT, 1) + 'T' : '—',
+        cls: 'c-amber',
+        note: 'TGA phase: ' + esc(d.tgaMode || '—')
+      },
+      {
+        label: 'CB Gold Q3 2026',
+        val: isSet(g.q3_2026) ? num(g.q3_2026, 0) + ' t' : '—',
+        cls: 'c-green',
+        note: 'Structural demand floor'
+      }
+    ];
+
+    document.getElementById('kpi-strip').innerHTML = kpis.map(function (k) {
+      return '<div class="kpi-card">' +
+        '<div class="kpi-label">' + esc(k.label) + '</div>' +
+        '<div class="kpi-val ' + k.cls + '">' + esc(k.val) + '</div>' +
+        '<div class="kpi-note">' + esc(k.note) + '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderPills() {
+    document.getElementById('cat-pills').innerHTML = CATEGORIES.map(function (cat) {
+      return '<button type="button" class="pill ' + (activeCategory === cat ? 'active' : '') +
+        '" onclick="window.__macroSetCat(\'' + esc(cat) + '\')">' + esc(cat) + '</button>';
+    }).join('');
+  }
+
+  function renderViz(key, item) {
+    if (key === 'pce') {
+      var coolCount = countCoolPceMonths(item);
+      var pct = Math.min(100, Math.max(0, (Number(item.yoy || 0) / 5) * 100));
+      var targetPct = (2 / 5) * 100;
+      var boxes = [item.mom1, item.mom2, item.mom3].map(function (v, idx) {
+        var cool = isSet(v) && Number(v) < 0.25;
+        return '<div class="pce-box ' + (isSet(v) ? (cool ? 'cool' : 'hot') : '') + '">' +
+          '<div class="m-lbl">' + esc(item.momLabels[idx] || ('M' + (idx + 1))) + '</div>' +
+          '<div class="m-val">' + (isSet(v) ? num(v, 2) + '%' : '—') + '</div>' +
+          '<div class="m-lbl">' + (isSet(v) ? (cool ? '&lt; 0.25% OK' : '&ge; 0.25% Hot') : 'No data') + '</div>' +
+        '</div>';
+      }).join('');
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Core PCE YoY vs 2.0% Fed Target</span><span>' + coolCount + '/3 cool months</span></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + pct + '%;background:' + (Number(item.yoy) >= 3 ? '#f44336' : Number(item.yoy) > 2 ? '#ffd54f' : '#4caf50') + ';"></div><div class="meter-pin" style="left:' + targetPct + '%;" title="Fed 2% Target"></div></div>' +
+        '<div class="pce-checks">' + boxes + '</div>' +
+      '</div>';
+    }
+
+    if (key === 'fed') {
+      var pts = [
+        { lbl: 'Now', val: item.fedRate },
+        { lbl: 'Dot Y+1', val: item.dotNextYear },
+        { lbl: 'Long Run', val: item.dotLongRun }
+      ];
+      var svgPts = '';
+      var hasAny = pts.some(function (p) { return isSet(p.val); });
+      if (hasAny) {
+        var xs = [55, 190, 325];
+        var yOf = function (v) { return 88 - Math.min(8, Math.max(0, Number(v))) * 9; };
+        var poly = pts.map(function (p, i) { return isSet(p.val) ? xs[i] + ',' + yOf(p.val) : null; }).filter(Boolean).join(' ');
+        svgPts = '<svg viewBox="0 0 380 105" width="100%" height="105">' +
+          '<line x1="25" y1="88" x2="360" y2="88" stroke="#1e4278" stroke-width="1"/>' +
+          '<line x1="25" y1="52" x2="360" y2="52" stroke="#1e4278" stroke-dasharray="3,3" stroke-width="1"/>' +
+          '<text x="4" y="55" fill="#9eb0c8" font-size="9">4%</text>' +
+          '<polyline fill="none" stroke="#64b5f6" stroke-width="2" points="' + poly + '"/>' +
+          pts.map(function (p, i) {
+            if (!isSet(p.val)) return '<text x="' + xs[i] + '" y="99" text-anchor="middle" fill="#9eb0c8" font-size="10">' + p.lbl + ' (—)</text>';
+            var cy = yOf(p.val);
+            return '<circle cx="' + xs[i] + '" cy="' + cy + '" r="5" fill="#e94560"/>' +
+              '<text x="' + xs[i] + '" y="' + (cy - 10) + '" text-anchor="middle" fill="#fff" font-size="10">' + num(p.val, 2) + '%</text>' +
+              '<text x="' + xs[i] + '" y="99" text-anchor="middle" fill="#9eb0c8" font-size="10">' + p.lbl + '</text>';
+          }).join('') +
+        '</svg>';
+      } else {
+        svgPts = '<div style="font-size:0.8em;color:#9eb0c8;padding:10px 0;">Click <b>Edit</b> to enter the current Fed funds rate, dot-plot medians, and 10Y TIPS real yield.</div>';
+      }
+      return '<div class="viz-box"><div class="viz-caption"><span>Policy Path (Dot Plot)</span><span>10Y Real Yield: ' + (isSet(item.realRate10y) ? num(item.realRate10y, 2) + '%' : '—') + '</span></div>' + svgPts + '</div>';
+    }
+
+    if (key === 'ust') {
+      var minY = 2, maxY = 7;
+      var toPct = function (v) { return Math.min(100, Math.max(0, ((Number(v) - minY) / (maxY - minY)) * 100)); };
+      var zLeft = toPct(item.zoneLow || 4), zWidth = toPct(item.zoneHigh || 5) - zLeft;
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Equity Competition Band (4.0%–5.0%)</span><span>Scale: 2%–7%</span></div>' +
+        '<div style="font-size:0.74em;color:#9eb0c8;margin-top:4px;">10Y Yield: ' + (isSet(item.y10) ? num(item.y10, 2) + '%' : '—') + '</div>' +
+        '<div class="meter-track"><div class="meter-zone" style="left:' + zLeft + '%;width:' + zWidth + '%;"></div>' +
+          (isSet(item.y10) ? '<div class="meter-pin" style="left:' + toPct(item.y10) + '%;background:#64b5f6;"></div>' : '') + '</div>' +
+        '<div style="font-size:0.74em;color:#9eb0c8;margin-top:6px;">30Y Yield: ' + (isSet(item.y30) ? num(item.y30, 2) + '%' : '—') + '</div>' +
+        '<div class="meter-track"><div class="meter-zone" style="left:' + zLeft + '%;width:' + zWidth + '%;"></div>' +
+          (isSet(item.y30) ? '<div class="meter-pin" style="left:' + toPct(item.y30) + '%;background:#e94560;"></div>' : '') + '</div>' +
+      '</div>';
+    }
+
+    if (key === 'spread_useu') {
+      var hasBoth = isSet(item.usRate) && isSet(item.ecbRate);
+      var diff = hasBoth ? Number(item.usRate) - Number(item.ecbRate) : 0;
+      var w = hasBoth ? Math.min(50, Math.abs(diff) / 4 * 50) : 0;
+      var bar = hasBoth
+        ? '<div class="meter-track" style="height:14px;"><div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:#fff;"></div>' +
+          '<div style="position:absolute;top:0;bottom:0;' + (diff >= 0 ? 'left:50%;background:#64b5f6;' : 'right:50%;background:#ffd54f;') + 'width:' + w + '%;"></div></div>'
+        : '<div style="font-size:0.8em;color:#9eb0c8;padding:8px 0;">Enter U.S. &amp; ECB rates to plot the differential.</div>';
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>US − ECB Spread (pp)</span><span>EUR/USD: ' + (isSet(item.eurUsd) ? num(item.eurUsd, 3) : '—') + '</span></div>' +
+        bar +
+        '<div style="display:flex;justify-content:space-between;font-size:0.72em;color:#9eb0c8;"><span>EUR Favored (&minus;)</span><span>USD Favored (+)</span></div>' +
+      '</div>';
+    }
+
+    if (key === 'gdp') {
+      var ai = Math.min(100, Math.max(0, Number(item.aiSharePct || 0)));
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Composition of Current U.S. Growth</span><span>AI Share: ' + num(ai, 0) + '%</span></div>' +
+        '<div class="meter-track" style="height:18px;display:flex;">' +
+          '<div style="width:' + ai + '%;background:#e94560;height:100%;" title="AI Investment Share"></div>' +
+          '<div style="width:' + (100 - ai) + '%;background:#64b5f6;height:100%;" title="Rest of Economy"></div>' +
+        '</div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:0.74em;margin-top:4px;">' +
+          '<span class="c-red">AI Investment (' + num(ai, 0) + '%)</span>' +
+          '<span class="c-blue">Ex-AI Economy (' + num(100 - ai, 0) + '%)</span>' +
+        '</div>' +
+      '</div>';
+    }
+
+    if (key === 'oil') {
+      var thresh = Number(item.elevatedLevel || 80);
+      var maxOil = Math.max(120, thresh + 30);
+      var wtiPct = isSet(item.wti) ? Math.min(100, (Number(item.wti) / maxOil) * 100) : 0;
+      var tPct = Math.min(100, (thresh / maxOil) * 100);
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>WTI vs Inflation Alert ($' + num(thresh, 0) + '/bbl)</span><span>Brent: ' + (isSet(item.brent) ? '$' + num(item.brent, 1) : '—') + '</span></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + wtiPct + '%;background:' + (isSet(item.wti) && item.wti >= thresh ? '#f44336' : '#4caf50') + ';"></div><div class="meter-pin" style="left:' + tPct + '%;"></div></div>' +
+        '<div style="font-size:0.74em;color:#9eb0c8;">' + (isSet(item.wti) ? (item.wti >= thresh ? 'Above threshold — inflation headwind' : 'Below alert threshold') : 'Click Edit to enter WTI & Brent spot prices.') + '</div>' +
+      '</div>';
+    }
+
+    if (key === 'debt') {
+      var ratio = (isSet(item.debtT) && isSet(item.ceilingT) && item.ceilingT > 0)
+        ? Math.min(100, (Number(item.debtT) / Number(item.ceilingT)) * 100)
+        : 0;
+      var liqTxt = item.tgaMode === 'Drawing'
+        ? '<span class="c-green">Drawing down TGA &rarr; Adding liquidity</span>'
+        : item.tgaMode === 'Refilling'
+        ? '<span class="c-red">Refilling TGA &rarr; Draining cash</span>'
+        : '<span class="c-amber">Stable TGA &rarr; Neutral liquidity</span>';
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Debt vs Ceiling ($' + num(item.ceilingT, 1) + 'T)</span><span>' + num(ratio, 1) + '%</span></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + ratio + '%;background:#ffd54f;"></div></div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:0.76em;margin-top:6px;">' + liqTxt + '<span>TGA: ' + (isSet(item.tgaB) ? '$' + num(item.tgaB, 0) + 'B' : '—') + '</span></div>' +
+      '</div>';
+    }
+
+    if (key === 'china_m') {
+      var hasM = isSet(item.m1) && isSet(item.m2);
+      var gap = hasM ? (Number(item.m1) - Number(item.m2)) : null;
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>M1 − M2 Liquidity Transmission Gap</span><span>' + (hasM ? (gap >= 0 ? '+' : '') + num(gap, 1) + ' pp' : '—') + '</span></div>' +
+        '<div class="pce-checks" style="grid-template-columns:repeat(3,1fr);">' +
+          '<div class="pce-box"><div class="m-lbl">M1 YoY</div><div class="m-val c-blue">' + (isSet(item.m1) ? num(item.m1, 1) + '%' : '—') + '</div></div>' +
+          '<div class="pce-box"><div class="m-lbl">M2 YoY</div><div class="m-val c-amber">' + (isSet(item.m2) ? num(item.m2, 1) + '%' : '—') + '</div></div>' +
+          '<div class="pce-box ' + (hasM ? (gap >= 0 ? 'cool' : 'hot') : '') + '"><div class="m-lbl">M1 − M2</div><div class="m-val">' + (hasM ? (gap >= 0 ? '+' : '') + num(gap, 1) : '—') + '</div></div>' +
+        '</div>' +
+      '</div>';
+    }
+
+    if (key === 'china_demand') {
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Mainland Recovery Snapshot (YoY %)</span><span>Real Demand Check</span></div>' +
+        '<div class="pce-checks">' +
+          '<div class="pce-box"><div class="m-lbl">CPI</div><div class="m-val">' + (isSet(item.cpi) ? num(item.cpi, 1) + '%' : '—') + '</div></div>' +
+          '<div class="pce-box"><div class="m-lbl">PPI</div><div class="m-val">' + (isSet(item.ppi) ? num(item.ppi, 1) + '%' : '—') + '</div></div>' +
+          '<div class="pce-box"><div class="m-lbl">Retail Sales</div><div class="m-val">' + (isSet(item.retailSales) ? num(item.retailSales, 1) + '%' : '—') + '</div></div>' +
+        '</div>' +
+      '</div>';
+    }
+
+    if (key === 'ai_capex') {
+      var hasCf = isSet(item.capexB) || isSet(item.fcfB);
+      var maxCf = Math.max(100, Math.abs(Number(item.capexB || 0)), Math.abs(Number(item.fcfB || 0)));
+      var capW = isSet(item.capexB) ? Math.min(100, Math.abs(Number(item.capexB)) / maxCf * 100) : 0;
+      var fcfW = isSet(item.fcfB) ? Math.min(100, Math.abs(Number(item.fcfB)) / maxCf * 100) : 0;
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Big Tech Capex vs Free Cash Flow</span><span>Trend: ' + esc(item.trend || '—') + '</span></div>' +
+        (hasCf
+          ? '<div style="font-size:0.74em;color:#9eb0c8;">AI Capex: $' + num(item.capexB, 0) + 'B</div>' +
+            '<div class="meter-track"><div class="meter-fill" style="width:' + capW + '%;background:#64b5f6;"></div></div>' +
+            '<div style="font-size:0.74em;color:#9eb0c8;margin-top:6px;">Free Cash Flow: ' + (isSet(item.fcfB) ? '$' + num(item.fcfB, 0) + 'B' : '—') + '</div>' +
+            '<div class="meter-track"><div class="meter-fill" style="width:' + fcfW + '%;background:' + (Number(item.fcfB) < 0 ? '#f44336' : '#4caf50') + ';"></div></div>'
+          : '<div style="font-size:0.8em;color:#9eb0c8;padding:8px 0;">Click <b>Edit</b> to log hyperscaler Capex and FCF figures.</div>') +
+      '</div>';
+    }
+
+    if (key === 'gold_cb') {
+      var quarters = [
+        { lbl: 'Q1', val: item.q1_2026 },
+        { lbl: 'Q2', val: item.q2_2026 },
+        { lbl: 'Q3', val: item.q3_2026 },
+        { lbl: 'Q4', val: item.q4_2026 }
+      ];
+      var maxQ = Math.max(350, Math.max.apply(null, quarters.map(function (q) { return Number(q.val || 0); })));
+      var svg = '<svg viewBox="0 0 380 105" width="100%" height="105">' +
+        '<line x1="20" y1="84" x2="360" y2="84" stroke="#1e4278" stroke-width="1"/>' +
+        quarters.map(function (q, i) {
+          var x = 50 + i * 80;
+          var h = isSet(q.val) ? Math.max(4, (Number(q.val) / maxQ) * 62) : 0;
+          var y = 84 - h;
+          return (isSet(q.val)
+            ? '<rect x="' + x + '" y="' + y + '" width="44" height="' + h + '" rx="4" fill="' + (q.lbl === 'Q3' ? '#4caf50' : '#ffd54f') + '"/>' +
+              '<text x="' + (x + 22) + '" y="' + (y - 5) + '" text-anchor="middle" fill="#fff" font-size="10">' + num(q.val, 0) + 't</text>'
+            : '<rect x="' + x + '" y="76" width="44" height="8" rx="3" fill="#0c1933" stroke="#1e4278"/>' +
+              '<text x="' + (x + 22) + '" y="70" text-anchor="middle" fill="#9eb0c8" font-size="9">—</text>') +
+            '<text x="' + (x + 22) + '" y="98" text-anchor="middle" fill="#9eb0c8" font-size="10">' + q.lbl + ' 2026</text>';
+        }).join('') +
+      '</svg>';
+      return '<div class="viz-box"><div class="viz-caption"><span>Quarterly Central Bank Net Buying (tonnes)</span><span>Floor: 321t</span></div>' + svg + '</div>';
+    }
+    return '';
+  }
+
+  function primaryReadout(key, item) {
+    if (key === 'pce') return isSet(item.yoy) ? num(item.yoy, 2) + '% YoY' : '—';
+    if (key === 'fed') return isSet(item.fedRate) ? num(item.fedRate, 2) + '%' : 'Dot plot';
+    if (key === 'ust') return (isSet(item.y10) ? num(item.y10, 2) + '%' : '—') + ' (10Y)';
+    if (key === 'spread_useu') return (isSet(item.usRate) && isSet(item.ecbRate)) ? num(item.usRate - item.ecbRate, 2) + ' pp' : '—';
+    if (key === 'gdp') return isSet(item.gdpTotal) ? num(item.gdpTotal, 1) + '%' : '~' + num(item.aiSharePct, 0) + '% AI';
+    if (key === 'oil') return isSet(item.wti) ? '$' + num(item.wti, 1) + ' WTI' : '—';
+    if (key === 'debt') return '$' + num(item.debtT, 1) + 'T';
+    if (key === 'china_m') return (isSet(item.m1) ? 'M1 ' + num(item.m1, 1) + '%' : 'M1 —') + ' / ' + (isSet(item.m2) ? 'M2 ' + num(item.m2, 1) + '%' : 'M2 —');
+    if (key === 'china_demand') return isSet(item.cpi) ? 'CPI ' + num(item.cpi, 1) + '%' : '—';
+    if (key === 'ai_capex') return isSet(item.fcfB) ? 'FCF $' + num(item.fcfB, 0) + 'B' : esc(item.trend || '—');
+    if (key === 'gold_cb') return num(item.q3_2026, 0) + ' t';
+    return '—';
+  }
+
+  function renderCardsAndTable() {
+    var q = (document.getElementById('search-box').value || '').trim().toLowerCase();
+    var keys = Object.keys(state.indicators);
+    var visible = keys.filter(function (k) {
+      var item = state.indicators[k];
+      if (activeCategory !== 'All' && item.cat !== activeCategory) return false;
+      if (q) {
+        var hay = (item.title + ' ' + item.cat + ' ' + item.statusNote + ' ' + item.impact).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+
+    document.getElementById('cards-grid').innerHTML = visible.map(function (k) {
+      var item = state.indicators[k];
+      var links = (item.links || []).map(function (l) {
+        return '<a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.label) + ' &nearr;</a>';
+      }).join('');
+      return '<div class="card">' +
+        '<div class="card-head">' +
+          '<div><div class="card-title">' + esc(item.title) + '</div><div class="card-cat">' + esc(item.cat) + '</div></div>' +
+          '<span class="badge badge-' + esc(item.badgeType) + '">' + esc(item.badge) + '</span>' +
+        '</div>' +
+        renderViz(k, item) +
+        '<div class="card-desc">' + esc(item.statusNote) + '</div>' +
+        '<div class="card-foot">' +
+          '<div class="links">' + links + '</div>' +
+          '<div style="display:flex;align-items:center;gap:8px;"><span>' + esc(item.asOf) + '</span><button type="button" class="btn" style="padding:4px 9px;font-size:0.78em;" onclick="window.__macroEdit(\'' + k + '\')">Edit</button></div>' +
+        '</div>' +
+      '</div>';
+    }).join('') || '<div class="card"><div class="card-desc">No indicators match your filter.</div></div>';
+
+    document.getElementById('summary-tbody').innerHTML = keys.map(function (k) {
+      var item = state.indicators[k];
+      return '<tr>' +
+        '<td><strong>' + esc(item.title) + '</strong><br><span style="color:#9eb0c8;font-size:0.86em;">' + esc(item.cat) + '</span></td>' +
+        '<td class="mono">' + primaryReadout(k, item) + '</td>' +
+        '<td><span class="badge badge-' + esc(item.badgeType) + '">' + esc(item.badge) + '</span></td>' +
+        '<td>' + esc(item.impact) + '</td>' +
+        '<td style="color:#9eb0c8;">' + esc(item.asOf) + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function renderAll() {
+    document.getElementById('last-updated').textContent = 'Updated: ' + (state.updatedAt || '—');
+    renderKpis();
+    renderPills();
+    renderCardsAndTable();
+  }
+
+  window.__macroSetCat = function (cat) {
+    activeCategory = cat;
+    renderAll();
+  };
+
+  window.__macroEdit = function (key) {
+    var item = state.indicators[key];
+    if (!item) return;
+    editingKey = key;
+    document.getElementById('edit-title').textContent = 'Update — ' + item.title;
+    var html = item.fields.map(function (f) {
+      var val = item[f.key] == null ? '' : item[f.key];
+      if (f.type === 'select') {
+        return '<div class="fg"><label>' + esc(f.label) + '</label><select id="ef-' + f.key + '">' +
+          f.options.map(function (opt) { return '<option value="' + esc(opt) + '"' + (String(val) === opt ? ' selected' : '') + '>' + esc(opt) + '</option>'; }).join('') +
+        '</select></div>';
+      }
+      return '<div class="fg"><label>' + esc(f.label) + '</label>' +
+        '<input id="ef-' + f.key + '" type="' + f.type + '"' + (f.step ? ' step="' + f.step + '"' : '') + ' value="' + esc(val) + '"></div>';
+    }).join('');
+    html += '<div class="fg"><label>Status Badge Label</label><input id="ef-badge" type="text" value="' + esc(item.badge) + '"></div>';
+    html += '<div class="fg"><label>Watch Note</label><textarea id="ef-statusNote" rows="2">' + esc(item.statusNote) + '</textarea></div>';
+    document.getElementById('edit-fields').innerHTML = html;
+    document.getElementById('edit-modal').classList.add('show');
+  };
+
+  window.closeEditModal = function () {
+    editingKey = null;
+    document.getElementById('edit-modal').classList.remove('show');
+  };
+
+  window.saveEditModal = function () {
+    if (!editingKey) return;
+    var item = state.indicators[editingKey];
+    item.fields.forEach(function (f) {
+      var el = document.getElementById('ef-' + f.key);
+      if (!el) return;
+      var raw = el.value.trim();
+      item[f.key] = f.type === 'number' ? (raw === '' ? null : Number(raw)) : raw;
+    });
+    item.badge = document.getElementById('ef-badge').value.trim() || item.badge;
+    item.statusNote = document.getElementById('ef-statusNote').value.trim() || item.statusNote;
+    persistState();
+    window.closeEditModal();
+    renderAll();
+  };
+
+  window.resetDefaults = function () {
+    if (!confirm('Reset all macro indicators to the baseline values from your brief?')) return;
+    state = clone(DEFAULT_STATE);
+    persistState();
+    renderAll();
+  };
+
+  window.exportMacroJson = function () {
+    var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'macro-dashboard-' + (state.updatedAt || 'snapshot') + '.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  window.importMacroJson = function (input) {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var parsed = JSON.parse(String(reader.result || ''));
+        if (!parsed || !parsed.indicators) throw new Error('Invalid snapshot format.');
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        state = loadState();
+        renderAll();
+      } catch (e) {
+        alert('Import failed: ' + (e.message || e));
+      }
+      input.value = '';
+    };
+    reader.readAsText(file);
+  };
+
+  window.renderAll = renderAll;
+  renderAll();
+})();
+</script>
+</body>
+</html>
