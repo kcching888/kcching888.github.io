@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.33">
+    <meta name="version" content="5.7.34">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -3499,6 +3499,105 @@ renderPerfAnnualChart(rowsForChart);
 
     
 
+function computePeriodUnrealizedDeltaMap_(periodLen, acctFilter, startDate, endDate, periods, unrealizedTotal) {
+  // Sub-portfolios don't have separate DailyHistory.holdingsMV snapshots;
+  // fall back to assigning unrealizedTotal to the latest period.
+  if (subPortfolioFilter !== 'ALL') return null;
+
+  var histRows = (allHistory || []).filter(function(r) {
+    var acct = String(r.account || '').trim();
+    if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
+    return r.holdingsMV !== undefined && r.holdingsMV !== null && r.holdingsMV !== '';
+  });
+  if (!histRows.length) return null;
+
+  // Sum holdingsMV per date across in-scope accounts
+  var mvByDate = {};
+  histRows.forEach(function(r) {
+    var d = fmtDate(r.date);
+    if (!d) return;
+    if (startDate && d < startDate) return;
+    if (endDate && d > endDate) return;
+    mvByDate[d] = (mvByDate[d] || 0) + (parseFloat(r.holdingsMV) || 0);
+  });
+
+  // Latest DailyHistory date per period (YYYY or YYYY-MM)
+  var lastDateByPeriod = {};
+  Object.keys(mvByDate).sort().forEach(function(d) {
+    var p = d.slice(0, periodLen);
+    if (!lastDateByPeriod[p] || d > lastDateByPeriod[p]) lastDateByPeriod[p] = d;
+  });
+
+  var allPeriods = periods.slice().sort();
+  if (!allPeriods.length) return null;
+
+  // Sort all trades up to endDate chronologically to compute ACB cost basis at each period-end date
+  var sortedTrades = (allTrades || []).filter(function(t) {
+    var acct = String(t.account || '').trim();
+    if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
+    var assetCategory = String(t.assetCategory || t.type || '').trim();
+    var sym = String(t.symbol || '').trim().toUpperCase();
+    var ccy = String(t.currency || '').trim().toUpperCase();
+    if (typeof isFxLikeTrade === 'function' && isFxLikeTrade(assetCategory, sym, ccy)) return false;
+    return !!fmtDate(t.date);
+  }).sort(function(a, b) {
+    return fmtDate(a.date).localeCompare(fmtDate(b.date));
+  });
+
+  var positions = {};
+  var tradeIdx = 0;
+  function advanceTradesThrough(cutoffDate) {
+    while (tradeIdx < sortedTrades.length && fmtDate(sortedTrades[tradeIdx].date) <= cutoffDate) {
+      var t = sortedTrades[tradeIdx++];
+      var key = String(t.symbol || '').trim().toUpperCase() + '|' +
+                String(t.currency || '').trim().toUpperCase() + '|' +
+                String(t.account || '').trim();
+      if (!positions[key]) positions[key] = { acbTotalCost: 0, qty: 0, exchRate: parseFloat(t.exchRate) || 1 };
+      var q = Math.abs(parseFloat(t.quantity)) || 0;
+      var px = parseFloat(t.price) || 0;
+      var comm = getTradeCommission(t);
+      var act = String(t.action || '').toLowerCase();
+      if (act.indexOf('buy') >= 0) {
+        positions[key].acbTotalCost += (q * px) + comm;
+        positions[key].qty += q;
+      } else if (act.indexOf('sell') >= 0 && positions[key].qty > 0) {
+        var avg = positions[key].acbTotalCost / positions[key].qty;
+        positions[key].acbTotalCost -= avg * q;
+        positions[key].qty -= q;
+      }
+      if (parseFloat(t.exchRate)) positions[key].exchRate = parseFloat(t.exchRate);
+    }
+    return Object.values(positions).reduce(function(sum, pos) {
+      if (Math.abs(pos.qty) < 0.001) return sum;
+      return sum + (pos.acbTotalCost * (pos.exchRate || 1));
+    }, 0);
+  }
+
+  var latestPeriod = allPeriods[allPeriods.length - 1];
+  var endUnrealizedByPeriod = {};
+  allPeriods.forEach(function(p) {
+    var d = lastDateByPeriod[p];
+    if (!d) return;
+    var basisCad = advanceTradesThrough(d);
+    endUnrealizedByPeriod[p] = mvByDate[d] - basisCad;
+  });
+
+  // Anchor the latest period to live unrealizedTotal so cumulative delta matches exact live total
+  endUnrealizedByPeriod[latestPeriod] = num(unrealizedTotal, 0);
+
+  var deltaMap = {};
+  var prevEnd = 0;
+  allPeriods.forEach(function(p) {
+    if (endUnrealizedByPeriod[p] !== undefined) {
+      deltaMap[p] = endUnrealizedByPeriod[p] - prevEnd;
+      prevEnd = endUnrealizedByPeriod[p];
+    } else {
+      deltaMap[p] = 0;
+    }
+  });
+  return deltaMap;
+}
+
 function computeAnnualPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealizedTotal) {
   const acctFilter = String(perfAccount || 'ALL').trim();
   const yearMap = {}; // year -> { realized, dividends, fees, unrealized }
@@ -3573,10 +3672,20 @@ function ensureYear(y) {
     ensureYear(y).fees += divFeeCad;
   });
 
-  // Unrealized G/L: point-in-time snapshot, assign entirely to the latest year in scope
+  // Unrealized G/L: deduce year-by-year change from DailyHistory.holdingsMV - year-end ACB cost basis
+  // (anchored to live unrealizedTotal in the latest year so yearly bars sum cleanly to current unrealized).
   const years = Object.keys(yearMap).sort();
   const latestYear = endDate ? endDate.slice(0, 4) : (years.length ? years[years.length - 1] : String(new Date().getFullYear()));
-  ensureYear(latestYear).unrealized = num(unrealizedTotal, 0);
+  ensureYear(latestYear);
+  const allYears = Object.keys(yearMap).sort();
+  const yearlyUnrealDelta = computePeriodUnrealizedDeltaMap_(4, acctFilter, startDate, endDate, allYears, unrealizedTotal);
+  if (yearlyUnrealDelta) {
+    allYears.forEach(function(y) {
+      ensureYear(y).unrealized = num(yearlyUnrealDelta[y], 0);
+    });
+  } else {
+    ensureYear(latestYear).unrealized = num(unrealizedTotal, 0);
+  }
 
   const sortedYears = Object.keys(yearMap).sort();
   return sortedYears.map(function(y) {
@@ -3661,7 +3770,16 @@ function computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realized
 
   const months = Object.keys(monthMap).sort();
   const latestMonth = endDate ? endDate.slice(0, 7) : (months.length ? months[months.length - 1] : '');
-  if (latestMonth) ensureMonth(latestMonth).unrealized = num(unrealizedTotal, 0);
+  if (latestMonth) ensureMonth(latestMonth);
+  const allMonths = Object.keys(monthMap).sort();
+  const monthlyUnrealDelta = computePeriodUnrealizedDeltaMap_(7, acctFilter, startDate, endDate, allMonths, unrealizedTotal);
+  if (monthlyUnrealDelta) {
+    allMonths.forEach(function(m) {
+      ensureMonth(m).unrealized = num(monthlyUnrealDelta[m], 0);
+    });
+  } else if (latestMonth) {
+    ensureMonth(latestMonth).unrealized = num(unrealizedTotal, 0);
+  }
 
   return Object.keys(monthMap).sort().map(function(m) {
     const row = monthMap[m];
