@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.0.0">
+  <meta name="version" content="1.1.0">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -359,6 +359,7 @@
   <div class="header-actions">
     <a class="btn btn-ghost" href="index.html">&larr; Portfolio</a>
     <a class="btn btn-ghost" href="tax.html">CRA Tax</a>
+    <button class="btn" id="live-refresh-btn" onclick="fetchLiveMacroData(true)">&#8635; Refresh Live Data</button>
     <button class="btn" onclick="exportMacroJson()">Export JSON</button>
     <button class="btn" onclick="document.getElementById('import-file').click()">Import JSON</button>
     <input id="import-file" type="file" accept="application/json" style="display:none" onchange="importMacroJson(this)">
@@ -368,8 +369,8 @@
 
 <div class="container">
   <div class="banner">
-    <span><strong>Data note:</strong> Seeded with the baseline benchmarks from your brief (Core PCE &gt;3%, US yields 4%–5%, Debt ~$41.1T, CB gold 321t Q3 2026). Fields labeled <em>Edit to update</em> let you enter the latest release figures — saved automatically in your browser (<code>localStorage</code>) with direct links to FRED / ECB / NBS / WGC.</span>
-    <span id="save-state"></span>
+    <span><strong>Data note:</strong> Auto-fetches live official FRED series (Core PCE, Fed Funds, 10Y TIPS, 10Y/30Y Yields, US–EU Diff, EUR/USD, Real GDP, WTI/Brent, Public Debt, TGA, China M2/CPI) via your Apps Script Web App. Non-FRED series (Dot Plot, AI Capex/FCF, China M1/PPI/Retail, CB Gold) stay editable via <b>Edit</b> and persist in <code>localStorage</code>.</span>
+    <span id="save-state" class="badge badge-blue">Baseline</span>
   </div>
 
   <div class="alert-banner" id="pce-global-alert" role="alert">
@@ -418,7 +419,7 @@
 (function () {
   'use strict';
 
-  var STORAGE_KEY = 'macro_dashboard_state_v2';
+  var STORAGE_KEY = 'macro_dashboard_state_v3';
 
   var DEFAULT_STATE = {
     updatedAt: '2026-12-22',
@@ -488,15 +489,15 @@
       ust: {
         cat: 'Inflation & Rates',
         title: 'U.S. Long-Term Treasury Yields',
-        badge: '4%–5% Competition Zone',
-        badgeType: 'amber',
-        y10: 4.5,
-        y30: 4.75,
+        badge: 'Above 5% (> Band)',
+        badgeType: 'red',
+        y10: 5.03,
+        y30: 5.41,
         zoneLow: 4.0,
         zoneHigh: 5.0,
-        statusNote: 'Yields in the 4%–5% range directly compete with equities for capital and weigh on long-duration valuations.',
+        statusNote: 'Yields in/above the 4%–5% range directly compete with equities for capital and weigh on long-duration valuations.',
         impact: 'Equity multiples, bond allocation',
-        asOf: 'Brief range (4%–5%)',
+        asOf: 'Dec 2026 baseline',
         fields: [
           { key: 'y10', label: '10Y Treasury Yield (%)', type: 'number', step: '0.01' },
           { key: 'y30', label: '30Y Treasury Yield (%)', type: 'number', step: '0.01' },
@@ -510,17 +511,17 @@
       spread_useu: {
         cat: 'Inflation & Rates',
         title: 'U.S.–Europe Rate Differential',
-        badge: 'USD Driver',
+        badge: '+1.35 pp (USD Favored)',
         badgeType: 'blue',
-        usRate: null,
-        ecbRate: null,
-        eurUsd: null,
-        statusNote: 'Positive US − Eurozone differential supports USD strength against the euro; narrowing relieves FX pressure.',
+        usRate: 4.10,
+        ecbRate: 2.75,
+        eurUsd: 1.070,
+        statusNote: 'Positive US − Eurozone differential supports USD strength against the euro; ECB hiked 25bp to 2.75% (eff. Dec 23, 2026). Auto-updates from FRED (DGS2, ECBDFR, DEXUSEU).',
         impact: 'DXY / EURUSD, international stocks',
-        asOf: 'Edit to update',
+        asOf: 'Dec 2026 baseline',
         fields: [
           { key: 'usRate', label: 'U.S. Policy / 2Y Yield (%)', type: 'number', step: '0.01' },
-          { key: 'ecbRate', label: 'ECB Policy / 2Y Yield (%)', type: 'number', step: '0.01' },
+          { key: 'ecbRate', label: 'ECB Policy / Deposit Rate (%)', type: 'number', step: '0.01' },
           { key: 'eurUsd', label: 'EUR/USD Spot', type: 'number', step: '0.001' },
           { key: 'asOf', label: 'As-of date / note', type: 'text' }
         ],
@@ -533,34 +534,41 @@
       gdp: {
         cat: 'Growth & Energy',
         title: 'U.S. GDP Growth & AI Share',
-        badge: '~50% AI-Driven',
+        badge: 'Q3: 4.3% (~50% AI)',
         badgeType: 'blue',
-        gdpTotal: null,
+        gdpTotal: 4.3,
         aiSharePct: 50,
-        statusNote: 'Roughly half of current GDP growth is tied to AI investment — making headline growth sensitive to any capex pullback.',
+        history: [
+          { label: 'Q4 2025', value: 0.5 },
+          { label: 'Q1 2026', value: 2.1 },
+          { label: 'Q2 2026', value: 2.2 },
+          { label: 'Q3 2026', value: 4.3 },
+          { label: 'Q4 26E', value: 1.6, est: true }
+        ],
+        statusNote: 'Roughly half of current GDP growth is tied to AI investment — making headline growth sensitive to any capex pullback. Q4 2026E reflects Atlanta Fed GDPNow (~1.6%).',
         impact: 'Growth concentration, tech earnings',
-        asOf: 'Brief baseline (~50% AI)',
+        asOf: 'BEA / GDPNow Dec 2026',
         fields: [
           { key: 'gdpTotal', label: 'Real GDP Growth (Ann. %)', type: 'number', step: '0.1' },
           { key: 'aiSharePct', label: 'AI Investment Share of Growth (%)', type: 'number', step: '1' },
           { key: 'asOf', label: 'As-of date / note', type: 'text' }
         ],
         links: [
-          { label: 'FRED GDPC1', url: 'https://fred.stlouisfed.org/series/GDPC1' },
+          { label: 'FRED A191RL1Q225SBEA', url: 'https://fred.stlouisfed.org/series/A191RL1Q225SBEA' },
           { label: 'Atlanta Fed GDPNow', url: 'https://www.atlantafed.org/cqer/research/gdpnow' }
         ]
       },
       oil: {
         cat: 'Growth & Energy',
         title: 'Oil Prices (Conflict Inflation)',
-        badge: 'Inflation Risk',
+        badge: 'Elevated (>$80 WTI)',
         badgeType: 'red',
-        wti: null,
-        brent: null,
+        wti: 81.7,
+        brent: 91.7,
         elevatedLevel: 80,
-        statusNote: 'Watched for how ongoing geopolitical conflict keeps energy costs and headline inflation elevated.',
+        statusNote: 'Watched for how ongoing geopolitical conflict keeps energy costs and headline inflation elevated. Auto-updates from FRED (DCOILWTICO, DCOILBRENTEU).',
         impact: 'Headline CPI/PCE, rate path, energy stocks',
-        asOf: 'Edit to update',
+        asOf: 'Dec 2026 baseline',
         fields: [
           { key: 'wti', label: 'WTI Crude (USD/bbl)', type: 'number', step: '0.1' },
           { key: 'brent', label: 'Brent Crude (USD/bbl)', type: 'number', step: '0.1' },
@@ -575,15 +583,15 @@
       debt: {
         cat: 'Liquidity & Debt',
         title: 'U.S. Debt Ceiling & TGA Balance',
-        badge: 'Near $41.1T',
+        badge: 'Near $41.1T (Drawing)',
         badgeType: 'amber',
         debtT: 41.1,
         ceilingT: 41.1,
-        tgaB: null,
+        tgaB: 902,
         tgaMode: 'Drawing',
-        statusNote: 'Drawing down the Treasury General Account (TGA) temporarily adds market liquidity; refilling it afterward drains cash.',
+        statusNote: 'Drawing down the TGA temporarily adds liquidity (down from ~$1.03T in early Dec); refilling it afterward drains cash. Auto-updates from FRED (GFDEBTN, WTREGEN).',
         impact: 'Dollar liquidity, risk assets, T-bills',
-        asOf: 'Brief baseline ($41.1T)',
+        asOf: 'Dec 2026 baseline',
         fields: [
           { key: 'debtT', label: 'Total Public Debt ($T)', type: 'number', step: '0.01' },
           { key: 'ceilingT', label: 'Debt Ceiling ($T)', type: 'number', step: '0.01' },
@@ -599,13 +607,13 @@
       china_m: {
         cat: 'China',
         title: 'China M1 & M2 Money Supply',
-        badge: 'HK Liquidity Watch',
+        badge: 'M1−M2: -2.9 pp',
         badgeType: 'blue',
-        m1: null,
-        m2: null,
-        statusNote: 'Tracks whether money supply is turning into real spending (narrowing negative M1−M2 gap) and flowing back into Hong Kong stocks.',
+        m1: 4.2,
+        m2: 7.1,
+        statusNote: 'Tracks whether money supply is turning into real spending (narrowing negative M1−M2 gap) and flowing back into Hong Kong stocks. M2 auto-updates from FRED when available.',
         impact: 'HSBC HK stocks, China/EM equities',
-        asOf: 'Edit to update',
+        asOf: 'PBOC Nov 2026',
         fields: [
           { key: 'm1', label: 'China M1 YoY (%)', type: 'number', step: '0.1' },
           { key: 'm2', label: 'China M2 YoY (%)', type: 'number', step: '0.1' },
@@ -619,14 +627,14 @@
       china_demand: {
         cat: 'China',
         title: 'China Inflation & Domestic Demand',
-        badge: 'Recovery Check',
+        badge: 'Soft Retail (0.5%)',
         badgeType: 'amber',
-        cpi: null,
-        ppi: null,
-        retailSales: null,
-        statusNote: 'Paired with M1/M2 to verify whether mainland consumer recovery is durable rather than policy-only stimulus.',
+        cpi: 0.6,
+        ppi: 5.3,
+        retailSales: 0.5,
+        statusNote: 'Paired with M1/M2 to verify whether mainland consumer recovery is durable. Nov 2026 PPI elevated (5.3%) while Retail Sales remain muted (0.5% YoY). CPI auto-updates from FRED when available.',
         impact: 'HK dividend stocks, commodities, CNH',
-        asOf: 'Edit to update',
+        asOf: 'NBS Nov 2026',
         fields: [
           { key: 'cpi', label: 'China CPI YoY (%)', type: 'number', step: '0.1' },
           { key: 'ppi', label: 'China PPI YoY (%)', type: 'number', step: '0.1' },
@@ -952,13 +960,35 @@
 
     if (key === 'gdp') {
       var ai = Math.min(100, Math.max(0, Number(item.aiSharePct || 0)));
+      var hist = Array.isArray(item.history) && item.history.length ? item.history : [];
+      var maxG = Math.max(5, Math.max.apply(null, hist.map(function (h) { return Math.abs(Number(h.value || 0)); })));
+      var chartHtml = '';
+      if (hist.length) {
+        var stepW = 340 / hist.length;
+        var baseLine = 74;
+        var barScale = 52 / maxG;
+        chartHtml = '<svg viewBox="0 0 380 96" width="100%" height="96" style="margin-bottom:8px;">' +
+          '<line x1="20" y1="' + baseLine + '" x2="364" y2="' + baseLine + '" stroke="#1e4278" stroke-width="1"/>' +
+          hist.map(function (h, idx) {
+            var v = Number(h.value || 0);
+            var barH = Math.max(3, Math.abs(v) * barScale);
+            var x = 24 + idx * stepW + (stepW - 38) / 2;
+            var y = v >= 0 ? baseLine - barH : baseLine;
+            var color = h.est ? '#ffd54f' : (v >= 0 ? '#64b5f6' : '#f44336');
+            return '<rect x="' + x + '" y="' + y + '" width="38" height="' + barH + '" rx="3" fill="' + color + '"' + (h.est ? ' fill-opacity="0.75" stroke="#ffd54f" stroke-dasharray="3,2"' : '') + '/>' +
+              '<text x="' + (x + 19) + '" y="' + (v >= 0 ? y - 5 : y + barH + 11) + '" text-anchor="middle" fill="#fff" font-size="9.5">' + num(v, 1) + '%</text>' +
+              '<text x="' + (x + 19) + '" y="90" text-anchor="middle" fill="#9eb0c8" font-size="9">' + esc(h.label) + '</text>';
+          }).join('') +
+        '</svg>';
+      }
       return '<div class="viz-box">' +
-        '<div class="viz-caption"><span>Composition of Current U.S. Growth</span><span>AI Share: ' + num(ai, 0) + '%</span></div>' +
-        '<div class="meter-track" style="height:18px;display:flex;">' +
+        '<div class="viz-caption"><span>Real GDP Growth — Past 12 Months (Ann. %)</span><span>AI Share: ' + num(ai, 0) + '%</span></div>' +
+        chartHtml +
+        '<div class="meter-track" style="height:14px;display:flex;">' +
           '<div style="width:' + ai + '%;background:#e94560;height:100%;" title="AI Investment Share"></div>' +
           '<div style="width:' + (100 - ai) + '%;background:#64b5f6;height:100%;" title="Rest of Economy"></div>' +
         '</div>' +
-        '<div style="display:flex;justify-content:space-between;font-size:0.74em;margin-top:4px;">' +
+        '<div style="display:flex;justify-content:space-between;font-size:0.72em;margin-top:4px;">' +
           '<span class="c-red">AI Investment (' + num(ai, 0) + '%)</span>' +
           '<span class="c-blue">Ex-AI Economy (' + num(100 - ai, 0) + '%)</span>' +
         '</div>' +
@@ -1229,9 +1259,126 @@
     if (el && meta) el.textContent = 'v' + meta.getAttribute('content');
   }
 
+  function setStatusPill(text, type) {
+    var el = document.getElementById('save-state');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'badge badge-' + (type || 'blue');
+  }
+
+  window.fetchLiveMacroData = async function (force) {
+    var gasUrl = localStorage.getItem('ibkr_gas_url') || '';
+    if (!gasUrl) {
+      setStatusPill('Configure Web App URL in Portfolio', 'amber');
+      return;
+    }
+    var btn = document.getElementById('live-refresh-btn');
+    if (btn) btn.disabled = true;
+    setStatusPill('Fetching live FRED...', 'amber');
+    try {
+      var url = new URL(gasUrl);
+      url.searchParams.set('action', 'getMacroData');
+      if (force) url.searchParams.set('force', '1');
+      var resp = await fetch(url.toString(), { cache: 'no-store', redirect: 'follow' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      var data = await resp.json();
+      if (!data || data.success !== true) throw new Error((data && data.error) || 'Failed to load macro data');
+
+      var ind = state.indicators;
+      if (data.pce) {
+        Object.assign(ind.pce, {
+          yoy: data.pce.yoy,
+          mom1: data.pce.mom1,
+          mom2: data.pce.mom2,
+          mom3: data.pce.mom3,
+          mom1Label: data.pce.mom1Label || ind.pce.mom1Label,
+          mom2Label: data.pce.mom2Label || ind.pce.mom2Label,
+          mom3Label: data.pce.mom3Label || ind.pce.mom3Label,
+          asOf: data.pce.asOf || ind.pce.asOf
+        });
+        if (isPceCoolingMet(ind.pce)) {
+          ind.pce.badge = 'Cooling Met (3/3)';
+          ind.pce.badgeType = 'green';
+        } else {
+          ind.pce.badge = ind.pce.yoy >= 3 ? 'Elevated (>3%)' : 'Cooling Watch';
+          ind.pce.badgeType = ind.pce.yoy >= 3 ? 'red' : 'amber';
+        }
+      }
+      if (data.fed) {
+        if (isSet(data.fed.fedRate)) ind.fed.fedRate = data.fed.fedRate;
+        if (isSet(data.fed.realRate10y)) ind.fed.realRate10y = data.fed.realRate10y;
+        if (data.fed.realDate) ind.fed.asOf = 'FRED ' + data.fed.realDate;
+      }
+      if (data.ust) {
+        if (isSet(data.ust.y10)) ind.ust.y10 = data.ust.y10;
+        if (isSet(data.ust.y30)) ind.ust.y30 = data.ust.y30;
+        if (data.ust.asOf) ind.ust.asOf = data.ust.asOf;
+        if (isSet(ind.ust.y10)) {
+          ind.ust.badge = ind.ust.y10 > 5 ? 'Above 5% (> Band)' : ind.ust.y10 >= 4 ? '4%–5% Competition Zone' : 'Below 4% Band';
+          ind.ust.badgeType = ind.ust.y10 > 5 ? 'red' : ind.ust.y10 >= 4 ? 'amber' : 'green';
+        }
+      }
+      if (data.spread_useu) {
+        if (isSet(data.spread_useu.usRate)) ind.spread_useu.usRate = data.spread_useu.usRate;
+        if (isSet(data.spread_useu.ecbRate)) ind.spread_useu.ecbRate = data.spread_useu.ecbRate;
+        if (isSet(data.spread_useu.eurUsd)) ind.spread_useu.eurUsd = data.spread_useu.eurUsd;
+        if (data.spread_useu.asOf) ind.spread_useu.asOf = data.spread_useu.asOf;
+        if (isSet(ind.spread_useu.usRate) && isSet(ind.spread_useu.ecbRate)) {
+          var diff = ind.spread_useu.usRate - ind.spread_useu.ecbRate;
+          ind.spread_useu.badge = (diff >= 0 ? '+' : '') + num(diff, 2) + ' pp (' + (diff >= 0 ? 'USD Favored' : 'EUR Favored') + ')';
+          ind.spread_useu.badgeType = diff >= 0 ? 'blue' : 'amber';
+        }
+      }
+      if (data.gdp) {
+        if (isSet(data.gdp.gdpTotal)) ind.gdp.gdpTotal = data.gdp.gdpTotal;
+        if (Array.isArray(data.gdp.history) && data.gdp.history.length) {
+          ind.gdp.history = data.gdp.history.slice(-4).concat([{ label: 'Q4 26E', value: 1.6, est: true }]);
+        }
+        if (data.gdp.asOf) ind.gdp.asOf = data.gdp.asOf;
+      }
+      if (data.oil) {
+        if (isSet(data.oil.wti)) ind.oil.wti = data.oil.wti;
+        if (isSet(data.oil.brent)) ind.oil.brent = data.oil.brent;
+        if (data.oil.asOf) ind.oil.asOf = data.oil.asOf;
+        if (isSet(ind.oil.wti)) {
+          ind.oil.badge = ind.oil.wti >= (ind.oil.elevatedLevel || 80) ? 'Elevated (>$' + num(ind.oil.elevatedLevel || 80, 0) + ' WTI)' : 'Below Alert';
+          ind.oil.badgeType = ind.oil.wti >= (ind.oil.elevatedLevel || 80) ? 'red' : 'green';
+        }
+      }
+      if (data.debt) {
+        if (isSet(data.debt.debtT)) ind.debt.debtT = data.debt.debtT;
+        if (data.debt.tga) {
+          if (isSet(data.debt.tga.tgaB)) ind.debt.tgaB = data.debt.tga.tgaB;
+          if (data.debt.tga.tgaMode) ind.debt.tgaMode = data.debt.tga.tgaMode;
+          if (data.debt.tga.asOf) ind.debt.asOf = data.debt.tga.asOf;
+        }
+        ind.debt.badge = 'Near $' + num(ind.debt.debtT, 1) + 'T (' + (ind.debt.tgaMode || 'Stable') + ')';
+      }
+      if (data.china_m && isSet(data.china_m.m2)) {
+        ind.china_m.m2 = data.china_m.m2;
+        if (isSet(ind.china_m.m1)) {
+          ind.china_m.badge = 'M1−M2: ' + num(ind.china_m.m1 - ind.china_m.m2, 1) + ' pp';
+        }
+      }
+      if (data.china_demand && isSet(data.china_demand.cpi)) {
+        ind.china_demand.cpi = data.china_demand.cpi;
+      }
+
+      persistState();
+      renderAll();
+      setStatusPill('Live FRED' + (data.cached ? ' (cached)' : '') + ' · ' + new Date().toLocaleTimeString(), 'green');
+    } catch (e) {
+      setStatusPill('Baseline (live fetch failed)', 'amber');
+      console.warn('Macro live fetch failed:', e);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
   window.renderAll = renderAll;
   syncMacroVersion();
   renderAll();
+  fetchLiveMacroData(false);
 })();
 </script>
 </body>
