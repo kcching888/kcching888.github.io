@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.34">
+    <meta name="version" content="5.7.35">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -3511,13 +3511,17 @@ function computePeriodUnrealizedDeltaMap_(periodLen, acctFilter, startDate, endD
   });
   if (!histRows.length) return null;
 
-  // Sum holdingsMV per date across in-scope accounts
+  // Sum holdingsMV per date across in-scope accounts and record which accounts
+  // actually exist in DailyHistory (e.g. excludes HSBC_Trades which are not in DailyHistory).
   var mvByDate = {};
+  var historyAccounts = Object.create(null);
   histRows.forEach(function(r) {
     var d = fmtDate(r.date);
     if (!d) return;
     if (startDate && d < startDate) return;
     if (endDate && d > endDate) return;
+    var acct = String(r.account || '').trim();
+    if (acct) historyAccounts[acct] = true;
     mvByDate[d] = (mvByDate[d] || 0) + (parseFloat(r.holdingsMV) || 0);
   });
 
@@ -3531,10 +3535,11 @@ function computePeriodUnrealizedDeltaMap_(periodLen, acctFilter, startDate, endD
   var allPeriods = periods.slice().sort();
   if (!allPeriods.length) return null;
 
-  // Sort all trades up to endDate chronologically to compute ACB cost basis at each period-end date
+  // Sort all trades up to endDate chronologically for ONLY the accounts present in DailyHistory
   var sortedTrades = (allTrades || []).filter(function(t) {
     var acct = String(t.account || '').trim();
     if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
+    if (!historyAccounts[acct]) return false;
     var assetCategory = String(t.assetCategory || t.type || '').trim();
     var sym = String(t.symbol || '').trim().toUpperCase();
     var ccy = String(t.currency || '').trim().toUpperCase();
