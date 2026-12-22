@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.32">
+    <meta name="version" content="5.7.33">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -3548,7 +3548,7 @@ function ensureYear(y) {
   ensureYear(y).interest += cadAmt;
 });
 
-  // Fees by year (trade commissions, CAD-converted)
+  // Fees by year (trade commissions + dividend collection fees, CAD-converted)
   (perfData.trades || []).forEach(function(t) {
     const acct = String(t.account || '').trim();
     const rowDate = fmtDate(t.date);
@@ -3556,9 +3556,21 @@ function ensureYear(y) {
     if (startDate && rowDate < startDate) return;
     if (endDate && rowDate > endDate) return;
     const y = rowDate ? rowDate.slice(0, 4) : 'Unknown';
-    const comm = Math.abs(num(t.commission, t.comm, 0));
-    const rate = num(t.exchRate, 1);
+    const comm = getTradeCommission(t);
+    const rate = parseFloat(t.exchRate) || 1;
     ensureYear(y).fees += (comm * rate);
+  });
+  (perfData.dividends || []).forEach(function(d) {
+    const acct = String(d.account || '').trim();
+    const rowDate = fmtDate(d.date);
+    if (acctFilter !== 'ALL' && acct !== acctFilter) return;
+    if (startDate && rowDate < startDate) return;
+    if (endDate && rowDate > endDate) return;
+    const divFeeCad = Math.abs(parseFloat(d.feesCad) || 0) ||
+      (Math.abs(parseFloat(d.fees) || 0) * (parseFloat(d.exchRate) || 1));
+    if (!divFeeCad) return;
+    const y = rowDate ? rowDate.slice(0, 4) : 'Unknown';
+    ensureYear(y).fees += divFeeCad;
   });
 
   // Unrealized G/L: point-in-time snapshot, assign entirely to the latest year in scope
@@ -3630,9 +3642,21 @@ function computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realized
     if (startDate && rowDate < startDate) return;
     if (endDate && rowDate > endDate) return;
     const m = rowDate ? rowDate.slice(0, 7) : 'Unknown';
-    const comm = Math.abs(num(t.commission, t.comm, 0));
-    const rate = num(t.exchRate, 1);
+    const comm = getTradeCommission(t);
+    const rate = parseFloat(t.exchRate) || 1;
     ensureMonth(m).fees += (comm * rate);
+  });
+  (perfData.dividends || []).forEach(function(d) {
+    const acct = String(d.account || '').trim();
+    const rowDate = fmtDate(d.date);
+    if (acctFilter !== 'ALL' && acct !== acctFilter) return;
+    if (startDate && rowDate < startDate) return;
+    if (endDate && rowDate > endDate) return;
+    const divFeeCad = Math.abs(parseFloat(d.feesCad) || 0) ||
+      (Math.abs(parseFloat(d.fees) || 0) * (parseFloat(d.exchRate) || 1));
+    if (!divFeeCad) return;
+    const m = rowDate ? rowDate.slice(0, 7) : 'Unknown';
+    ensureMonth(m).fees += divFeeCad;
   });
 
   const months = Object.keys(monthMap).sort();
