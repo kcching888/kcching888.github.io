@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.38">
+    <meta name="version" content="5.7.39">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -416,8 +416,8 @@
 <div class="header">
     <h1 data-version-target>Investment Dashboard</h1>
     <div style="display:flex;gap:10px;align-items:center">
-        <span id="connStat" class="err">Not connected</span>
-                    <span id="sync-status" class="success" style="display:none;margin-left:15px;"></span>
+        <span id="connStat" class="err" style="white-space:nowrap;">Not connected</span>
+        <span id="sync-status" class="success" style="display:none;margin-left:6px;font-size:0.72em;line-height:1.15;max-width:145px;white-space:normal;word-break:break-word;text-align:left;"></span>
         <button class="btn btn-primary" onclick="openSettings()">Settings</button>
         <button class="btn btn-warning" onclick="syncFromSheets()">Load from Sheets</button>
         <button id="save-btn" class="btn" style="background: #e94560; color: white;" onclick="uploadData()">↑ Save To Sheets</button>
@@ -502,6 +502,12 @@
       <select id="perf-basis-mode" onchange="setPerfBasisMode(this.value)" style="background:#0f3460; color:#e0e0e0; border:1px solid #1a4a8a; border-radius:4px; padding:5px 8px;">
         <option value="DAY1">Since Day 1</option>
         <option value="LANDING">Since Landing (2021-12-05)</option>
+      </select>
+      <label style="font-size:0.85em; color:#aaa; margin-left:6px;">CCY:</label>
+      <select id="perf-currency" onchange="setPerfCurrency(this.value)" style="background:#0f3460; color:#e0e0e0; border:1px solid #1a4a8a; border-radius:4px; padding:5px 8px;">
+        <option value="CAD" selected>CAD</option>
+        <option value="USD">USD</option>
+        <option value="HKD">HKD</option>
       </select>
       <button class="btn btn-primary" onclick="openSubPortfolioManager()" style="padding:5px 10px; font-size:0.8em;">Manage Sub-Portfolios</button>
     </div>
@@ -1244,7 +1250,38 @@ function renderLatestUploadIndicator() {
 
   var perfSource = 'ALL';
   var perfBasisMode = 'DAY1';
+  var perfCurrency = 'CAD';
   var HSBC_LANDING_DATE = '2021-12-05';
+
+  function getPerfDisplayRate_() {
+    var ccy = String(perfCurrency || 'CAD').toUpperCase();
+    if (ccy === 'CAD') return 1;
+    var cadPerUnit = typeof getLatestFxRate === 'function' ? Number(getLatestFxRate(ccy)) : NaN;
+    if (!isFinite(cadPerUnit) || cadPerUnit <= 0) {
+      cadPerUnit = ccy === 'USD' ? 1.38 : (ccy === 'HKD' ? 0.177 : 1);
+    }
+    // Convert CAD -> selected display currency
+    return 1 / cadPerUnit;
+  }
+
+  function formatPerfMoney_(cadVal, digits) {
+    var ccy = String(perfCurrency || 'CAD').toUpperCase();
+    var v = (Number(cadVal) || 0) * getPerfDisplayRate_();
+    var sym = ccy === 'HKD' ? 'HK$' : (ccy === 'USD' ? 'US$' : '$');
+    return sym + v.toLocaleString('en-CA', {
+      minimumFractionDigits: digits == null ? 0 : digits,
+      maximumFractionDigits: digits == null ? 0 : digits
+    });
+  }
+
+  function setPerfCurrency(value) {
+    var ccy = String(value || 'CAD').toUpperCase();
+    perfCurrency = ['CAD', 'USD', 'HKD'].indexOf(ccy) >= 0 ? ccy : 'CAD';
+    var sel = document.getElementById('perf-currency');
+    if (sel) sel.value = perfCurrency;
+    if (typeof renderPerformanceControls === 'function') renderPerformanceControls();
+    if (typeof renderPerfStats === 'function') renderPerfStats();
+  }
 
   function perfBasisAllowsRow_(row) {
     if (perfBasisMode !== 'LANDING') return true;
@@ -1252,8 +1289,24 @@ function renderLatestUploadIndicator() {
       ? String(wsBroker(row) || 'IBKR').toUpperCase()
       : String((row && (row.broker || row.source)) || 'IBKR').toUpperCase();
     if (broker !== 'HSBC') return true;
+    if (String(row && row.action || '').trim().toUpperCase() === 'LANDING') return true;
     var d = fmtDate(row && row.date);
     return !d || d >= HSBC_LANDING_DATE;
+  }
+
+  // Convert HSBC LANDING opening rows into synthetic Buy lots when Since Landing is active
+  // so buildLedgerFromData() and ACB replay preserve the real landing cost basis instead of $0.
+  function normalizeTradesForPerfBasis_(trades) {
+    return (trades || []).map(function(t) {
+      var act = String(t && t.action || '').trim().toUpperCase();
+      if (act !== 'LANDING') return t;
+      if (perfBasisMode !== 'LANDING') return null;
+      return Object.assign({}, t, {
+        action: 'Buy',
+        date: fmtDate(t.date) || HSBC_LANDING_DATE,
+        _isLandingLot: true
+      });
+    }).filter(Boolean);
   }
 
   function setPerfBasisMode(value) {
@@ -3189,9 +3242,10 @@ async function loadBenchmarkHistory(ticker) {
 async function renderPerfStats() {
   
   const perfData = getPerformanceFilteredData();
+  const perfTradesForLedger = normalizeTradesForPerfBasis_(perfData.trades);
 
   const ledger = buildLedgerFromData({
-      trades: perfData.trades,
+      trades: perfTradesForLedger,
       dividends: perfData.dividends,
       transfers: perfData.transfers,
       fxTrades: perfData.fxTrades,
@@ -3209,13 +3263,13 @@ const acctFilterForUnrealized = String(perfAccount || 'ALL').trim();
 const spSymbolsForUnrealized = (subPortfolioFilter !== 'ALL' && subPortfolios[subPortfolioFilter])
   ? getSubPortfolioSymbols(subPortfolioFilter)
   : null;
-const fullTradesForUnrealized = (allTrades || []).filter(function(t){
+const fullTradesForUnrealized = normalizeTradesForPerfBasis_((allTrades || []).filter(function(t){
   if (!perfSourceMatches_(t)) return false;
   if (!perfBasisAllowsRow_(t)) return false;
   if (acctFilterForUnrealized !== 'ALL' && String(t.account || '').trim() !== acctFilterForUnrealized) return false;
   if (spSymbolsForUnrealized && spSymbolsForUnrealized.indexOf(String(t.symbol||'').trim().toUpperCase()) < 0) return false;
   return true;
-});
+}));
 const unrealizedLedger = buildLedgerFromData({
   trades: fullTradesForUnrealized,
   dividends: [],
@@ -3514,13 +3568,13 @@ ncChildXs.forEach(function(cx) {
 });
 
 // Boxes
-treeSvg += perfTreeBox('Latest Equity', fmt(latestEquity), eqX, eqY, boxW, boxH, '#e94560');
-treeSvg += perfTreeBox('Total Return', fmt(totalReturn), trX, trY, boxW, boxH, posColor(totalReturn));
-treeSvg += perfTreeBox('Net Contrib.', fmt(netContributions), ncX, ncY, boxW, boxH, '#c5cae9');
+treeSvg += perfTreeBox('Latest Equity (' + perfCurrency + ')', formatPerfMoney_(latestEquity, 0), eqX, eqY, boxW, boxH, '#e94560');
+treeSvg += perfTreeBox('Total Return', formatPerfMoney_(totalReturn, 0), trX, trY, boxW, boxH, posColor(totalReturn));
+treeSvg += perfTreeBox('Net Contrib.', formatPerfMoney_(netContributions, 0), ncX, ncY, boxW, boxH, '#c5cae9');
 
 
 trChildData.forEach(function(c, i) {
-  treeSvg += perfTreeBox(c.label, fmt(c.val), trChildXs[i], childY, childW, boxH, posColor(c.val));
+  treeSvg += perfTreeBox(c.label, formatPerfMoney_(c.val, 0), trChildXs[i], childY, childW, boxH, posColor(c.val));
 });
 
 const ncChildData = [
@@ -3529,7 +3583,7 @@ const ncChildData = [
 ];
 ncChildData.forEach(function(c, i) {
   if (subPortfolioFilter !== 'ALL' && c.label === 'Unused Cash') return; // skip cash box for sub-portfolio view
-  treeSvg += perfTreeBox(c.label, fmt(c.val), ncChildXs[i], childY, childW, boxH, c.color);
+  treeSvg += perfTreeBox(c.label, formatPerfMoney_(c.val, 0), ncChildXs[i], childY, childW, boxH, c.color);
 });
 
 treeSvg += '</' + 'svg>';
@@ -3605,7 +3659,7 @@ function computePeriodUnrealizedDeltaMap_(periodLen, acctFilter, startDate, endD
   if (!allPeriods.length) return null;
 
   // Sort all trades up to endDate chronologically for ONLY the accounts present in DailyHistory
-  var sortedTrades = (allTrades || []).filter(function(t) {
+  var sortedTrades = normalizeTradesForPerfBasis_((allTrades || []).filter(function(t) {
     if (!perfBasisAllowsRow_(t)) return false;
     var acct = String(t.account || '').trim();
     if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
@@ -3615,7 +3669,7 @@ function computePeriodUnrealizedDeltaMap_(periodLen, acctFilter, startDate, endD
     var ccy = String(t.currency || '').trim().toUpperCase();
     if (typeof isFxLikeTrade === 'function' && isFxLikeTrade(assetCategory, sym, ccy)) return false;
     return !!fmtDate(t.date);
-  }).sort(function(a, b) {
+  })).sort(function(a, b) {
     return fmtDate(a.date).localeCompare(fmtDate(b.date));
   });
 
@@ -3901,10 +3955,19 @@ const granRadioHtml = granOptions.map(function(o) {
     closeLabel;
 }).join('');
     
+  const dispRate = getPerfDisplayRate_();
   const filteredRows = rows.map(function(r) {
-    if (perfChartComponent === 'ALL') return r;
+    const scaled = {
+      year: r.year,
+      dividends: (r.dividends || 0) * dispRate,
+      interest: (r.interest || 0) * dispRate,
+      realized: (r.realized || 0) * dispRate,
+      unrealized: (r.unrealized || 0) * dispRate,
+      fees: (r.fees || 0) * dispRate
+    };
+    if (perfChartComponent === 'ALL') return scaled;
     const out = { year: r.year, dividends: 0, interest: 0, realized: 0, unrealized: 0, fees: 0 };
-    out[perfChartComponent] = r[perfChartComponent];
+    out[perfChartComponent] = scaled[perfChartComponent];
     return out;
   });
 
