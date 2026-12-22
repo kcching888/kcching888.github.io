@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.35">
+    <meta name="version" content="5.7.36">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -485,8 +485,16 @@
 
 <div id="page-performance" style="display:none">
   <div class="card">
-    <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px;">
-      <label style="font-size:0.85em; color:#aaa;">View:</label>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+      <label style="font-size:0.85em; color:#aaa;">Source:</label>
+      <span id="perf-source-checkboxes" style="display:inline-flex;align-items:center;gap:10px;font-size:.85em;color:#e0e0e0;">
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-perf-source="ALL" checked> All</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-perf-source="IBKR_WS"> IBKR + WS</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-perf-source="IBKR"> IBKR</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-perf-source="WEALTHSIMPLE"> WS</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" data-perf-source="HSBC"> HSBC</label>
+      </span>
+      <label style="font-size:0.85em; color:#aaa; margin-left:6px;">View:</label>
       <select id="perf-subfilter" onchange="setSubPortfolioFilter(this.value)" style="background:#0f3460; color:#e0e0e0; border:1px solid #1a4a8a; border-radius:4px; padding:5px 8px;">
         <option value="ALL">All Holdings</option>
       </select>
@@ -1229,7 +1237,31 @@ function renderLatestUploadIndicator() {
         });
     }
 
-   function getPerformanceFilteredData() {
+  var perfSource = 'ALL';
+
+  function perfSourceMatches_(row) {
+    var src = String(perfSource || 'ALL').toUpperCase();
+    if (src === 'ALL') return true;
+    var broker = typeof wsBroker === 'function'
+      ? String(wsBroker(row) || 'IBKR').toUpperCase()
+      : String((row && (row.broker || row.source)) || 'IBKR').toUpperCase();
+    if (src === 'IBKR_WS') return broker === 'IBKR' || broker === 'WEALTHSIMPLE';
+    return broker === src;
+  }
+
+  function setPerfSource(value) {
+    var allowed = ['ALL', 'IBKR_WS', 'IBKR', 'WEALTHSIMPLE', 'HSBC'];
+    perfSource = allowed.indexOf(String(value || '').toUpperCase()) >= 0
+      ? String(value).toUpperCase()
+      : 'ALL';
+    var validAccounts = getPerformanceAccounts();
+    if (perfAccount !== 'ALL' && validAccounts.indexOf(perfAccount) < 0) {
+      perfAccount = 'ALL';
+    }
+    if (typeof renderPerformance === 'function') renderPerformance();
+  }
+
+  function getPerformanceFilteredData() {
   const rangeKey = String(perfRange || 'ALL').trim().toUpperCase();
   const acctFilter = String(perfAccount || 'ALL').trim();
   const useDateFilter = !(rangeKey === 'ALL' || rangeKey === 'MAX');
@@ -1243,6 +1275,7 @@ function renderLatestUploadIndicator() {
     const date = fmtDate(row.date);
     const symbol = String(row.symbol || '').trim().toUpperCase();
 
+    if (!perfSourceMatches_(row)) return false;
     if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
     if (useDateFilter) {
       if (range.from && date < range.from) return false;
@@ -2835,7 +2868,8 @@ function setPerfBenchmark(val) {
 
 function getPerformanceAccounts() {
     var set = new Set();
-    (allHistory || []).forEach(function(r) {
+    [].concat(allHistory || [], allTrades || [], allDivs || []).forEach(function(r) {
+        if (!perfSourceMatches_(r)) return;
         var acc = String(r.account || '').trim();
         if (acc) set.add(acc);
     });
@@ -2940,6 +2974,7 @@ function groupExternalFlowsByDate(transfers, accountFilter = 'ALL') {
 
 function getFilteredHistoryRows(accountFilter = 'ALL') {
   const rows = (allHistory || []).filter(r => {
+    if (!perfSourceMatches_(r)) return false;
     const acct = String(r.account || '').trim();
     return accountFilter === 'ALL' || acct === accountFilter;
   });
@@ -3148,6 +3183,7 @@ const spSymbolsForUnrealized = (subPortfolioFilter !== 'ALL' && subPortfolios[su
   ? getSubPortfolioSymbols(subPortfolioFilter)
   : null;
 const fullTradesForUnrealized = (allTrades || []).filter(function(t){
+  if (!perfSourceMatches_(t)) return false;
   if (acctFilterForUnrealized !== 'ALL' && String(t.account || '').trim() !== acctFilterForUnrealized) return false;
   if (spSymbolsForUnrealized && spSymbolsForUnrealized.indexOf(String(t.symbol||'').trim().toUpperCase()) < 0) return false;
   return true;
@@ -3166,7 +3202,7 @@ const unrealizedCorrect = num(unrealizedLedger.totals.unrealizedGain, 0);
   const rawHistoryRows = getFilteredHistoryRows(perfAccount || 'ALL');
   const historyRows = filterHistoryRowsByPerfRange(rawHistoryRows, perfRange);
   const endDateStr = historyRows.length ? historyRows[historyRows.length - 1].date : '';
-  const rawFlowMap = groupExternalFlowsByDate(allTransfers || [], perfAccount || 'ALL');
+  const rawFlowMap = groupExternalFlowsByDate((allTransfers || []).filter(perfSourceMatches_), perfAccount || 'ALL');
   const flowMap = filterFlowMapByPerfRange(rawFlowMap, perfRange, endDateStr);
   const twrResult = computeDailyTWR(historyRows, flowMap);
 
@@ -3295,6 +3331,7 @@ console.log('Realized alignment debug', {
   const perfFundsMap = buildFundsBreakdownMap(true, true);
 
   const fees = Object.values(perfFundsMap).reduce((sum, r) => {
+    if (!perfSourceMatches_(r)) return sum;
     const acct = String(r.account || '').trim();
     const year = String(r.year || '').trim();
 
@@ -3324,6 +3361,7 @@ const spSymbolsForACB = (subPortfolioFilter !== 'ALL' && subPortfolios[subPortfo
 var acbPositions = {};
 var acbSortedTrades = [...allTrades]
   .filter(function(t) {
+    if (!perfSourceMatches_(t)) return false;
     if (acctFilterForACB !== 'ALL' && String(t.account||'').trim() !== acctFilterForACB) return false;
     if (spSymbolsForACB && spSymbolsForACB.indexOf(String(t.symbol||'').trim().toUpperCase()) < 0) return false;
     return true;
@@ -3356,6 +3394,7 @@ const investedACB = Object.values(acbPositions).reduce(function(sum, p) {
 // Unused cash — only meaningful for "All Holdings" view; sub-portfolios don't own cash separately
 const unusedCashForACB = (subPortfolioFilter === 'ALL')
   ? Object.values(buildFundsBreakdownMap(true, false)).reduce(function(sum, r) {
+      if (!perfSourceMatches_(r)) return sum;
       if (acctFilterForACB !== 'ALL' && r.account !== acctFilterForACB) return sum;
       return sum + (parseFloat(r.unusedCash) || 0);
     }, 0)
@@ -3505,6 +3544,7 @@ function computePeriodUnrealizedDeltaMap_(periodLen, acctFilter, startDate, endD
   if (subPortfolioFilter !== 'ALL') return null;
 
   var histRows = (allHistory || []).filter(function(r) {
+    if (!perfSourceMatches_(r)) return false;
     var acct = String(r.account || '').trim();
     if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
     return r.holdingsMV !== undefined && r.holdingsMV !== null && r.holdingsMV !== '';
@@ -10479,6 +10519,74 @@ setPortfolioSource=function(value){
     document.addEventListener('DOMContentLoaded', renderMacroAlertOnPortfolio);
   } else {
     renderMacroAlertOnPortfolio();
+  }
+})();
+
+// Performance Source checkbox controller (mirrors Portfolio source filter).
+(function () {
+  'use strict';
+  if (window.perfSourceCheckboxInstalled) return;
+  window.perfSourceCheckboxInstalled = true;
+
+  function boxes() {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('#perf-source-checkboxes input[data-perf-source]')
+    );
+  }
+
+  function applyPerfSourceSelection(changed) {
+    var selected = boxes()
+      .filter(function (box) { return box.checked; })
+      .map(function (box) { return box.dataset.perfSource; });
+
+    if (changed === 'ALL') {
+      selected = selected.indexOf('ALL') >= 0 ? ['ALL'] : [];
+    } else if (changed === 'HSBC') {
+      selected = selected.indexOf('HSBC') >= 0 ? ['HSBC'] : ['ALL'];
+    } else if (changed === 'IBKR_WS') {
+      selected = selected.indexOf('IBKR_WS') >= 0 ? ['IBKR', 'WEALTHSIMPLE'] : [];
+    } else {
+      selected = selected.filter(function (v) { return v !== 'ALL' && v !== 'IBKR_WS'; });
+    }
+
+    if (!selected.length) selected = ['ALL'];
+
+    var hasIbkr = selected.indexOf('IBKR') >= 0;
+    var hasWs = selected.indexOf('WEALTHSIMPLE') >= 0;
+    var hasHsbc = selected.indexOf('HSBC') >= 0;
+    var isAll = selected.indexOf('ALL') >= 0 || (hasIbkr && hasWs && hasHsbc);
+
+    boxes().forEach(function (box) {
+      var key = box.dataset.perfSource;
+      if (isAll) {
+        box.checked = key === 'ALL';
+      } else if (key === 'IBKR_WS') {
+        box.checked = hasIbkr && hasWs && !hasHsbc;
+      } else {
+        box.checked = selected.indexOf(key) >= 0;
+      }
+    });
+
+    var value = isAll ? 'ALL'
+      : (selected.length === 1 ? selected[0]
+      : (hasIbkr && hasWs && !hasHsbc ? 'IBKR_WS' : 'ALL'));
+    setPerfSource(value);
+  }
+
+  function install() {
+    var host = document.getElementById('perf-source-checkboxes');
+    if (!host || host.dataset.perfSourceBound) return;
+    host.dataset.perfSourceBound = '1';
+    host.addEventListener('change', function (event) {
+      var box = event.target.closest('input[data-perf-source]');
+      if (box) applyPerfSourceSelection(box.dataset.perfSource);
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', install);
+  } else {
+    install();
   }
 })();
 
