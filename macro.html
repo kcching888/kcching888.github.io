@@ -417,7 +417,7 @@
 (function () {
   'use strict';
 
-  var STORAGE_KEY = 'macro_dashboard_state_v1';
+  var STORAGE_KEY = 'macro_dashboard_state_v2';
 
   var DEFAULT_STATE = {
     updatedAt: '2026-12-22',
@@ -458,19 +458,23 @@
       fed: {
         cat: 'Inflation & Rates',
         title: 'Fed Funds Rate & Dot Plot',
-        badge: 'Hike Watch',
+        badge: '4.00%–4.25% (Hawkish)',
         badgeType: 'amber',
-        fedRate: null,
-        dotNextYear: null,
-        dotLongRun: null,
-        realRate10y: null,
-        statusNote: 'Guides expectations for potential additional hikes alongside real interest rates (a key driver for gold).',
+        fedRate: 4.1,
+        targetRange: '4.00%–4.25%',
+        dotNextYear: 4.6,
+        dot2028: 4.1,
+        dotLongRun: 3.4,
+        realRate10y: 2.85,
+        statusNote: 'Dec 8–9, 2026 FOMC raised 25bp to 4.00%–4.25%. Median dot signals ~2 more hikes in 2027 (4.6%), then 4.1% (2028) & 3.4% long run. 10Y real yield hovers near 2.85% (range 2.77%–2.95%).',
         impact: 'USD, equities, gold real yield',
-        asOf: 'Edit to update',
+        asOf: 'FOMC Dec 2026 SEP',
         fields: [
-          { key: 'fedRate', label: 'Fed Funds Effective (%)', type: 'number', step: '0.05' },
-          { key: 'dotNextYear', label: 'Median Dot — Next Year (%)', type: 'number', step: '0.05' },
-          { key: 'dotLongRun', label: 'Median Dot — Longer Run (%)', type: 'number', step: '0.05' },
+          { key: 'targetRange', label: 'Target Range', type: 'text' },
+          { key: 'fedRate', label: 'End-2026 Median / Midpoint (%)', type: 'number', step: '0.05' },
+          { key: 'dotNextYear', label: 'End-2027 Median Dot (%)', type: 'number', step: '0.05' },
+          { key: 'dot2028', label: 'End-2028 Median Dot (%)', type: 'number', step: '0.05' },
+          { key: 'dotLongRun', label: 'Longer-Run Median Dot (%)', type: 'number', step: '0.05' },
           { key: 'realRate10y', label: '10Y TIPS Real Yield (%)', type: 'number', step: '0.01' },
           { key: 'asOf', label: 'As-of date / note', type: 'text' }
         ],
@@ -883,33 +887,36 @@
 
     if (key === 'fed') {
       var pts = [
-        { lbl: 'Now', val: item.fedRate },
-        { lbl: 'Dot Y+1', val: item.dotNextYear },
+        { lbl: '2026', val: item.fedRate },
+        { lbl: '2027', val: item.dotNextYear },
+        { lbl: '2028', val: item.dot2028 },
         { lbl: 'Long Run', val: item.dotLongRun }
       ];
       var svgPts = '';
       var hasAny = pts.some(function (p) { return isSet(p.val); });
       if (hasAny) {
-        var xs = [55, 190, 325];
-        var yOf = function (v) { return 88 - Math.min(8, Math.max(0, Number(v))) * 9; };
+        var xs = [55, 145, 235, 325];
+        var yOf = function (v) { return 84 - Math.min(6, Math.max(2, Number(v)) - 2) * 16; };
         var poly = pts.map(function (p, i) { return isSet(p.val) ? xs[i] + ',' + yOf(p.val) : null; }).filter(Boolean).join(' ');
-        svgPts = '<svg viewBox="0 0 380 105" width="100%" height="105">' +
-          '<line x1="25" y1="88" x2="360" y2="88" stroke="#1e4278" stroke-width="1"/>' +
-          '<line x1="25" y1="52" x2="360" y2="52" stroke="#1e4278" stroke-dasharray="3,3" stroke-width="1"/>' +
+        svgPts = '<svg viewBox="0 0 380 108" width="100%" height="108">' +
+          '<line x1="28" y1="84" x2="360" y2="84" stroke="#1e4278" stroke-width="1"/>' +
+          '<line x1="28" y1="52" x2="360" y2="52" stroke="#1e4278" stroke-dasharray="3,3" stroke-width="1"/>' +
           '<text x="4" y="55" fill="#9eb0c8" font-size="9">4%</text>' +
+          '<line x1="28" y1="36" x2="360" y2="36" stroke="#1e4278" stroke-dasharray="3,3" stroke-width="1"/>' +
+          '<text x="4" y="39" fill="#9eb0c8" font-size="9">5%</text>' +
           '<polyline fill="none" stroke="#64b5f6" stroke-width="2" points="' + poly + '"/>' +
           pts.map(function (p, i) {
-            if (!isSet(p.val)) return '<text x="' + xs[i] + '" y="99" text-anchor="middle" fill="#9eb0c8" font-size="10">' + p.lbl + ' (—)</text>';
+            if (!isSet(p.val)) return '<text x="' + xs[i] + '" y="100" text-anchor="middle" fill="#9eb0c8" font-size="10">' + p.lbl + ' (—)</text>';
             var cy = yOf(p.val);
             return '<circle cx="' + xs[i] + '" cy="' + cy + '" r="5" fill="#e94560"/>' +
-              '<text x="' + xs[i] + '" y="' + (cy - 10) + '" text-anchor="middle" fill="#fff" font-size="10">' + num(p.val, 2) + '%</text>' +
-              '<text x="' + xs[i] + '" y="99" text-anchor="middle" fill="#9eb0c8" font-size="10">' + p.lbl + '</text>';
+              '<text x="' + xs[i] + '" y="' + (cy - 10) + '" text-anchor="middle" fill="#fff" font-size="10">' + num(p.val, 1) + '%</text>' +
+              '<text x="' + xs[i] + '" y="100" text-anchor="middle" fill="#9eb0c8" font-size="10">' + p.lbl + '</text>';
           }).join('') +
         '</svg>';
       } else {
         svgPts = '<div style="font-size:0.8em;color:#9eb0c8;padding:10px 0;">Click <b>Edit</b> to enter the current Fed funds rate, dot-plot medians, and 10Y TIPS real yield.</div>';
       }
-      return '<div class="viz-box"><div class="viz-caption"><span>Policy Path (Dot Plot)</span><span>10Y Real Yield: ' + (isSet(item.realRate10y) ? num(item.realRate10y, 2) + '%' : '—') + '</span></div>' + svgPts + '</div>';
+      return '<div class="viz-box"><div class="viz-caption"><span>Range: ' + esc(item.targetRange || '—') + ' &middot; Dec 2026 SEP Dot Plot</span><span>10Y Real Yield: ' + (isSet(item.realRate10y) ? num(item.realRate10y, 2) + '%' : '—') + '</span></div>' + svgPts + '</div>';
     }
 
     if (key === 'ust') {
