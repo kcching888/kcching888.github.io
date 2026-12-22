@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.4.1">
+  <meta name="version" content="1.4.2">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -1063,31 +1063,32 @@
       var chartHtml = '';
       if (hist.length) {
         var stepW = 340 / hist.length;
-        var baseLine = 78;
-        var barScale = 56 / maxG;
-        chartHtml = '<svg viewBox="0 0 380 100" width="100%" height="100" style="margin-bottom:6px;">' +
-          '<line x1="20" y1="' + baseLine + '" x2="364" y2="' + baseLine + '" stroke="#1e4278" stroke-width="1"/>' +
+        var baseLine = 80;
+        var barScale = 58 / maxG;
+        chartHtml = '<svg viewBox="0 0 380 104" width="100%" height="104" style="margin-bottom:6px;">' +
+          '<line x1="16" y1="' + baseLine + '" x2="366" y2="' + baseLine + '" stroke="#1e4278" stroke-width="1"/>' +
           hist.map(function (h, idx) {
             var v = Number(h.value || 0);
             var totalH = Math.max(4, Math.abs(v) * barScale);
             var aiH = totalH * aiFrac;
             var exH = totalH - aiH;
-            var x = 24 + idx * stepW + (stepW - 40) / 2;
+            var bw = 50;
+            var x = 22 + idx * stepW + (stepW - bw) / 2;
             var op = h.est ? ' fill-opacity="0.72"' : '';
             var topY = v >= 0 ? baseLine - totalH : baseLine;
             // Place AI investment share on the LOWER part of each stacked bar.
             var aiRect = v >= 0
-              ? '<rect x="' + x + '" y="' + (baseLine - aiH) + '" width="44" height="' + aiH + '" fill="#e94560"' + op + '/>'
-              : '<rect x="' + x + '" y="' + baseLine + '" width="44" height="' + aiH + '" fill="#e94560"' + op + '/>';
+              ? '<rect x="' + x + '" y="' + (baseLine - aiH) + '" width="' + bw + '" height="' + aiH + '" fill="#e94560"' + op + '/>'
+              : '<rect x="' + x + '" y="' + baseLine + '" width="' + bw + '" height="' + aiH + '" fill="#e94560"' + op + '/>';
             var exRect = v >= 0
-              ? '<rect x="' + x + '" y="' + topY + '" width="44" height="' + exH + '" rx="2" fill="#64b5f6"' + op + '/>'
-              : '<rect x="' + x + '" y="' + (baseLine + aiH) + '" width="44" height="' + exH + '" rx="2" fill="#64b5f6"' + op + '/>';
+              ? '<rect x="' + x + '" y="' + topY + '" width="' + bw + '" height="' + exH + '" rx="2" fill="#64b5f6"' + op + '/>'
+              : '<rect x="' + x + '" y="' + (baseLine + aiH) + '" width="' + bw + '" height="' + exH + '" rx="2" fill="#64b5f6"' + op + '/>';
             var aiLbl = aiH >= 11
-              ? '<text x="' + (x + 22) + '" y="' + (v >= 0 ? (baseLine - aiH / 2 + 3) : (baseLine + aiH / 2 + 3)) + '" text-anchor="middle" fill="#fff" font-size="7.5" font-weight="bold">AI ' + num(ai, 0) + '%</text>'
+              ? '<text x="' + (x + bw / 2) + '" y="' + (v >= 0 ? (baseLine - aiH / 2 + 4) : (baseLine + aiH / 2 + 4)) + '" text-anchor="middle" fill="#fff" font-size="10" font-weight="bold">AI ' + num(ai, 0) + '%</text>'
               : '';
             return aiRect + exRect + aiLbl +
-              '<text x="' + (x + 22) + '" y="' + (v >= 0 ? topY - 4 : baseLine + totalH + 10) + '" text-anchor="middle" fill="#fff" font-size="9.5">' + num(v, 1) + '%</text>' +
-              '<text x="' + (x + 22) + '" y="94" text-anchor="middle" fill="#9eb0c8" font-size="9">' + esc(h.label) + '</text>';
+              '<text x="' + (x + bw / 2) + '" y="' + (v >= 0 ? topY - 4 : baseLine + totalH + 11) + '" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="bold">' + num(v, 1) + '%</text>' +
+              '<text x="' + (x + bw / 2) + '" y="96" text-anchor="middle" fill="#9eb0c8" font-size="9.5">' + esc(h.label) + '</text>';
           }).join('') +
         '</svg>';
       }
@@ -1141,7 +1142,7 @@
         var yRate = function (v) { return 66 - (Math.min(11, Math.max(0, Number(v))) / 11) * 56; };
         var m2Pts = hist.map(function (h, i) { return isSet(h.m2) ? xOf(i).toFixed(1) + ',' + yRate(h.m2).toFixed(1) : null; }).filter(Boolean).join(' ');
         var m1Pts = hist.map(function (h, i) { return isSet(h.m1) ? xOf(i).toFixed(1) + ',' + yRate(h.m1).toFixed(1) : null; }).filter(Boolean).join(' ');
-        var diffBase = 96;
+        var diffBase = 98;
         var diffBars = hist.map(function (h, i) {
           if (!isSet(h.m1) || !isSet(h.m2)) return '';
           var d = Number(h.m1) - Number(h.m2);
@@ -1150,16 +1151,16 @@
           var lblY = y - 3;
           return '<rect x="' + (xOf(i) - 6) + '" y="' + y + '" width="12" height="' + bh + '" rx="2" fill="' + (d >= 0 ? '#4caf50' : '#f44336') + '" fill-opacity="0.85">' +
             '<title>' + esc(h.label) + ': M1−M2 = ' + (d >= 0 ? '+' : '') + num(d, 1) + ' pp</title></rect>' +
-            '<text x="' + xOf(i).toFixed(1) + '" y="' + lblY.toFixed(1) + '" text-anchor="middle" fill="#fff" font-size="7.2">' + (d >= 0 ? '+' : '') + num(d, 1) + '%</text>';
+            '<text x="' + xOf(i).toFixed(1) + '" y="' + lblY.toFixed(1) + '" text-anchor="middle" fill="#fff" font-size="9" font-weight="bold">' + (d >= 0 ? '+' : '') + num(d, 1) + '%</text>';
         }).join('');
         var m2Labels = hist.map(function (h, i) {
           if (!isSet(h.m2) || (i % 2 !== 0 && i !== hist.length - 1)) return '';
-          return '<text x="' + xOf(i).toFixed(1) + '" y="' + (yRate(h.m2) - 5).toFixed(1) + '" text-anchor="middle" fill="#ffd54f" font-size="7.2">' + num(h.m2, 1) + '%</text>';
+          return '<text x="' + xOf(i).toFixed(1) + '" y="' + (yRate(h.m2) - 6).toFixed(1) + '" text-anchor="middle" fill="#ffd54f" font-size="9" font-weight="bold">' + num(h.m2, 1) + '%</text>';
         }).join('');
         var m1Dots = hist.map(function (h, i) {
           return isSet(h.m1)
-            ? '<circle cx="' + xOf(i).toFixed(1) + '" cy="' + yRate(h.m1).toFixed(1) + '" r="2.8" fill="#64b5f6"><title>' + esc(h.label) + ' M1: ' + num(h.m1, 1) + '%</title></circle>' +
-              '<text x="' + xOf(i).toFixed(1) + '" y="' + (yRate(h.m1) + 10).toFixed(1) + '" text-anchor="middle" fill="#64b5f6" font-size="7">' + num(h.m1, 1) + '%</text>'
+            ? '<circle cx="' + xOf(i).toFixed(1) + '" cy="' + yRate(h.m1).toFixed(1) + '" r="3" fill="#64b5f6"><title>' + esc(h.label) + ' M1: ' + num(h.m1, 1) + '%</title></circle>' +
+              '<text x="' + xOf(i).toFixed(1) + '" y="' + (yRate(h.m1) + 12).toFixed(1) + '" text-anchor="middle" fill="#64b5f6" font-size="9" font-weight="bold">' + num(h.m1, 1) + '%</text>'
             : '';
         }).join('');
         var labels = hist.map(function (h, i) {
