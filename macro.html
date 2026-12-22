@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="version" content="1.0.0">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -352,7 +353,7 @@
 
 <div class="header">
   <div>
-    <h1>Economic &amp; Macro Dashboard</h1>
+    <h1>Economic &amp; Macro Dashboard <span id="macro-version" style="font-size:0.65em;font-weight:normal;color:var(--muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;"></span></h1>
     <div class="header-sub">Key indicators for rates, equity competition, liquidity, China recovery, AI capex &amp; gold &middot; <span id="last-updated"></span></div>
   </div>
   <div class="header-actions">
@@ -1222,7 +1223,14 @@
     reader.readAsText(file);
   };
 
+  function syncMacroVersion() {
+    var meta = document.querySelector('meta[name="version"]');
+    var el = document.getElementById('macro-version');
+    if (el && meta) el.textContent = 'v' + meta.getAttribute('content');
+  }
+
   window.renderAll = renderAll;
+  syncMacroVersion();
   renderAll();
 })();
 </script>
