@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.3.0">
+  <meta name="version" content="1.4.0">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -253,6 +253,46 @@
       gap: 10px;
     }
     .alert-banner.show { display: flex; }
+    .update-banner {
+      display: none;
+      background: rgba(100, 181, 246, 0.14);
+      border: 1px solid var(--blue);
+      border-left: 5px solid var(--blue);
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+      color: #e3f2fd;
+      font-size: 0.85em;
+    }
+    .update-banner.show { display: block; }
+    .update-banner-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 6px;
+      font-weight: bold;
+    }
+    .update-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      font-family: 'Courier New', monospace;
+      font-size: 0.88em;
+    }
+    .update-chip {
+      background: rgba(15, 52, 96, 0.8);
+      border: 1px solid rgba(100, 181, 246, 0.4);
+      border-radius: 4px;
+      padding: 3px 8px;
+    }
+    .badge-updated {
+      background: rgba(100, 181, 246, 0.25);
+      color: #90caf9;
+      border: 1px solid var(--blue);
+      margin-left: 6px;
+      font-size: 0.65em;
+    }
     .pce-release {
       display: flex;
       justify-content: space-between;
@@ -378,6 +418,16 @@
     <span class="badge badge-green">3/3 &lt; 0.25%</span>
   </div>
 
+  <div class="update-banner" id="data-update-alert" role="status" aria-live="polite">
+    <div class="update-banner-head">
+      <span id="data-update-title">Data Updated</span>
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="btn btn-ghost" style="padding:3px 8px;font-size:0.8em;" onclick="dismissUpdateBanner()">Dismiss</button>
+      </div>
+    </div>
+    <div class="update-list" id="data-update-list"></div>
+  </div>
+
   <div class="kpi-strip" id="kpi-strip"></div>
 
   <div class="controls">
@@ -402,6 +452,25 @@
       <tbody id="summary-tbody"></tbody>
     </table>
   </div>
+
+  <div class="matrix" id="changelog-panel" style="display:none;margin-top:16px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px 6px;">
+      <h3 style="padding:0;margin:0;">Recent Data Changes</h3>
+      <button type="button" class="btn btn-ghost" style="padding:4px 10px;font-size:0.78em;" onclick="clearChangeLog()">Clear Log</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Detected</th>
+          <th>Indicator</th>
+          <th>Field</th>
+          <th>Previous</th>
+          <th>New</th>
+        </tr>
+      </thead>
+      <tbody id="changelog-tbody"></tbody>
+    </table>
+  </div>
 </div>
 
 <div class="modal-overlay" id="edit-modal">
@@ -420,6 +489,8 @@
   'use strict';
 
   var STORAGE_KEY = 'macro_dashboard_state_v5';
+  var CHANGELOG_KEY = 'macro_change_log_v1';
+  var updatedKeysThisSession = Object.create(null);
 
   var DEFAULT_STATE = {
     updatedAt: '2026-12-22',
@@ -1232,9 +1303,10 @@
       var links = (item.links || []).map(function (l) {
         return '<a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.label) + ' &nearr;</a>';
       }).join('');
+      var updTag = updatedKeysThisSession[k] ? '<span class="badge badge-updated">UPDATED</span>' : '';
       return '<div class="card">' +
         '<div class="card-head">' +
-          '<div><div class="card-title">' + esc(item.title) + '</div><div class="card-cat">' + esc(item.cat) + '</div></div>' +
+          '<div><div class="card-title">' + esc(item.title) + updTag + '</div><div class="card-cat">' + esc(item.cat) + '</div></div>' +
           '<span class="badge badge-' + esc(item.badgeType) + '">' + esc(item.badge) + '</span>' +
         '</div>' +
         renderViz(k, item) +
@@ -1258,12 +1330,111 @@
     }).join('');
   }
 
+  function loadChangeLog() {
+    try {
+      var raw = localStorage.getItem(CHANGELOG_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) { return []; }
+  }
+
+  function saveChangeLog(log) {
+    try { localStorage.setItem(CHANGELOG_KEY, JSON.stringify(log.slice(0, 40))); } catch (e) {}
+  }
+
+  function renderChangeLog() {
+    var log = loadChangeLog();
+    var panel = document.getElementById('changelog-panel');
+    var tbody = document.getElementById('changelog-tbody');
+    if (!panel || !tbody) return;
+    if (!log.length) {
+      panel.style.display = 'none';
+      return;
+    }
+    panel.style.display = 'block';
+    tbody.innerHTML = log.slice(0, 20).map(function (entry) {
+      return '<tr>' +
+        '<td style="color:#9eb0c8;white-space:nowrap;">' + esc(entry.time) + '</td>' +
+        '<td><strong>' + esc(entry.title) + '</strong></td>' +
+        '<td>' + esc(entry.field) + '</td>' +
+        '<td class="mono" style="color:#9eb0c8;">' + esc(entry.oldVal) + '</td>' +
+        '<td class="mono" style="color:#64b5f6;font-weight:bold;">' + esc(entry.newVal) + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function snapshotTrackedValues() {
+    var specs = [
+      ['pce', 'yoy', 'YoY %'], ['pce', 'mom3', 'Latest MoM %'], ['pce', 'badge', 'Signal'],
+      ['fed', 'fedRate', 'Fed Funds %'], ['fed', 'realRate10y', '10Y Real Yield %'],
+      ['ust', 'y10', '10Y Yield %'], ['ust', 'y30', '30Y Yield %'], ['ust', 'badge', 'Signal'],
+      ['spread_useu', 'usRate', 'US Rate %'], ['spread_useu', 'ecbRate', 'ECB Rate %'], ['spread_useu', 'eurUsd', 'EUR/USD'],
+      ['gdp', 'gdpTotal', 'Real GDP %'],
+      ['oil', 'wti', 'WTI $/bbl'], ['oil', 'brent', 'Brent $/bbl'], ['oil', 'badge', 'Signal'],
+      ['debt', 'debtT', 'Public Debt $T'], ['debt', 'tgaB', 'TGA $B'], ['debt', 'tgaMode', 'TGA Phase'],
+      ['china_m', 'm2', 'M2 YoY %'], ['china_demand', 'cpi', 'CPI YoY %'],
+      ['ai_capex', 'capexB', 'CapEx $B'], ['ai_capex', 'fcfB', 'FCF $B'], ['ai_capex', 'badge', 'Signal']
+    ];
+    var snap = {};
+    specs.forEach(function (s) {
+      var item = state.indicators[s[0]];
+      if (!item) return;
+      snap[s[0] + '|' + s[1]] = { key: s[0], title: item.title, field: s[2], val: item[s[1]] };
+    });
+    return snap;
+  }
+
+  function detectAndAlertChanges(beforeSnap) {
+    var afterSnap = snapshotTrackedValues();
+    var diffs = [];
+    var nowStr = new Date().toLocaleString('en-CA', { hourCycle: 'h23' });
+    Object.keys(afterSnap).forEach(function (id) {
+      var a = afterSnap[id], b = beforeSnap[id];
+      if (!b) return;
+      var same = (a.val === b.val) ||
+        (isSet(a.val) && isSet(b.val) && Math.abs(Number(a.val) - Number(b.val)) < 0.005);
+      if (same) return;
+      var fmt = function (v) { return (v === null || v === undefined || v === '') ? '—' : String(v); };
+      diffs.push({ time: nowStr, key: a.key, title: a.title, field: a.field, oldVal: fmt(b.val), newVal: fmt(a.val) });
+      updatedKeysThisSession[a.key] = true;
+    });
+    if (!diffs.length) return;
+
+    var log = diffs.concat(loadChangeLog());
+    saveChangeLog(log);
+
+    var banner = document.getElementById('data-update-alert');
+    var titleEl = document.getElementById('data-update-title');
+    var listEl = document.getElementById('data-update-list');
+    if (banner && titleEl && listEl) {
+      titleEl.textContent = 'Alert: ' + diffs.length + ' indicator update' + (diffs.length > 1 ? 's' : '') + ' detected (' + nowStr + ')';
+      listEl.innerHTML = diffs.map(function (d) {
+        return '<span class="update-chip">' + esc(d.title) + ' &middot; ' + esc(d.field) + ': ' + esc(d.oldVal) + ' &rarr; <strong>' + esc(d.newVal) + '</strong></span>';
+      }).join('');
+      banner.classList.add('show');
+    }
+    renderChangeLog();
+  }
+
+  window.dismissUpdateBanner = function () {
+    var banner = document.getElementById('data-update-alert');
+    if (banner) banner.classList.remove('show');
+  };
+
+  window.clearChangeLog = function () {
+    localStorage.removeItem(CHANGELOG_KEY);
+    updatedKeysThisSession = Object.create(null);
+    renderChangeLog();
+    renderCardsAndTable();
+  };
+
   function renderAll() {
     document.getElementById('last-updated').textContent = 'Updated: ' + (state.updatedAt || '—');
     renderPceGlobalAlert();
     renderKpis();
     renderPills();
     renderCardsAndTable();
+    renderChangeLog();
   }
 
   window.__macroSetCat = function (cat) {
@@ -1393,6 +1564,7 @@
       var data = await resp.json();
       if (!data || data.success !== true) throw new Error((data && data.error) || 'Failed to load macro data');
 
+      var beforeSnap = snapshotTrackedValues();
       var ind = state.indicators;
       if (data.pce) {
         Object.assign(ind.pce, {
@@ -1490,6 +1662,7 @@
       }
 
       persistState();
+      detectAndAlertChanges(beforeSnap);
       renderAll();
       setStatusPill('Live FRED' + (data.cached ? ' (cached)' : '') + ' · ' + new Date().toLocaleTimeString(), 'green');
     } catch (e) {
