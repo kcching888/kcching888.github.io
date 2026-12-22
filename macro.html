@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.4.0">
+  <meta name="version" content="1.4.1">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -488,7 +488,7 @@
 (function () {
   'use strict';
 
-  var STORAGE_KEY = 'macro_dashboard_state_v5';
+  var STORAGE_KEY = 'macro_dashboard_state_v6';
   var CHANGELOG_KEY = 'macro_change_log_v1';
   var updatedKeysThisSession = Object.create(null);
 
@@ -1635,13 +1635,13 @@
         }
         ind.debt.badge = 'Near $' + num(ind.debt.debtT, 1) + 'T (' + (ind.debt.tgaMode || 'Stable') + ')';
       }
-      if (data.china_m && isSet(data.china_m.m2)) {
+      if (data.china_m && isSet(data.china_m.m2) && String(data.china_m.m2Date || '') >= '2026-01-01') {
         ind.china_m.m2 = data.china_m.m2;
         if (Array.isArray(data.china_m.history) && data.china_m.history.length && Array.isArray(ind.china_m.history)) {
-          var m1ByLbl = {};
-          ind.china_m.history.forEach(function (h) { m1ByLbl[h.label] = h.m1; });
-          ind.china_m.history = data.china_m.history.map(function (h) {
-            return { label: h.label, m1: m1ByLbl[h.label] != null ? m1ByLbl[h.label] : null, m2: h.m2 };
+          var fredM2ByLbl = {};
+          data.china_m.history.forEach(function (h) { fredM2ByLbl[h.label] = h.m2; });
+          ind.china_m.history = ind.china_m.history.map(function (h) {
+            return { label: h.label, m1: h.m1, m2: isSet(fredM2ByLbl[h.label]) ? fredM2ByLbl[h.label] : h.m2 };
           });
         }
         if (isSet(ind.china_m.m1)) {
