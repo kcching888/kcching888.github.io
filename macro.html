@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.5.3">
+  <meta name="version" content="1.6.0">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -488,7 +488,7 @@
 (function () {
   'use strict';
 
-  var STORAGE_KEY = 'macro_dashboard_state_v7';
+  var STORAGE_KEY = 'macro_dashboard_state_v8';
   var CHANGELOG_KEY = 'macro_change_log_v1';
   var updatedKeysThisSession = Object.create(null);
 
@@ -692,6 +692,85 @@
           { label: 'FRED BAMLH0A0HYM2', url: 'https://fred.stlouisfed.org/series/BAMLH0A0HYM2' }
         ]
       },
+      ca_rates: {
+        cat: 'Canada',
+        title: 'BoC Policy Rate & US–CA Spread',
+        badge: '2.75% (Spread +1.35 pp)',
+        badgeType: 'blue',
+        bocRate: 2.75,
+        usRate: 4.10,
+        usdCad: null,
+        statusNote: 'BoC raised 25bp to 2.75% (Dec 9, 2026). Wide Fed − BoC gap keeps CAD softer, lifting CAD value of USD & HKD holdings while affecting Canadian dividend/split-share funding costs.',
+        impact: 'CAD/USD, split-share ETFs, Canadian banks',
+        asOf: 'BoC Dec 2026',
+        fields: [
+          { key: 'bocRate', label: 'BoC Policy Rate (%)', type: 'number', step: '0.05' },
+          { key: 'usRate', label: 'US Policy Rate (%)', type: 'number', step: '0.05' },
+          { key: 'usdCad', label: 'USD/CAD Spot', type: 'number', step: '0.0001' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'BoC Policy Rate', url: 'https://www.bankofcanada.ca/core-functions/monetary-policy/key-interest-rate/' },
+          { label: 'BoC FXUSDCAD', url: 'https://www.bankofcanada.ca/rates/exchange/daily-exchange-rates/' }
+        ]
+      },
+      ca_cpi: {
+        cat: 'Canada',
+        title: 'Canada Core CPI (Trim / Median)',
+        badge: 'Near 2% Target',
+        badgeType: 'green',
+        trim: 1.7,
+        median: 2.0,
+        headline: 2.4,
+        statusNote: 'BoC’s preferred underlying inflation gauges (CPI-trim & CPI-median) vs. its 2.0% midpoint target. Governs whether Canadian rates stay neutral or tighten further.',
+        impact: 'BoC rate path, CAD bond yields, REITs/utilities',
+        asOf: 'StatCan Dec 2026',
+        fields: [
+          { key: 'trim', label: 'CPI-trim YoY (%)', type: 'number', step: '0.1' },
+          { key: 'median', label: 'CPI-median YoY (%)', type: 'number', step: '0.1' },
+          { key: 'headline', label: 'Headline CPI YoY (%)', type: 'number', step: '0.1' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'BoC Core Inflation', url: 'https://www.bankofcanada.ca/rates/indicators/key-variables/key-inflation-indicators-and-the-target-range/' }
+        ]
+      },
+      ca_yield: {
+        cat: 'Canada',
+        title: 'Canada 10Y GoC Yield',
+        badge: '3.74% Yield Watch',
+        badgeType: 'amber',
+        y10: 3.74,
+        statusNote: 'Benchmark Canadian risk-free yield — direct yield competition for Canadian high-yield, bank, utility, and covered-call income ETFs.',
+        impact: 'CAD dividend/income ETFs, banks, utilities',
+        asOf: 'Dec 2026 baseline',
+        fields: [
+          { key: 'y10', label: 'Canada 10Y GoC Yield (%)', type: 'number', step: '0.01' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'BoC Bond Yields', url: 'https://www.bankofcanada.ca/rates/interest-rates/lookup-bond-yields/' }
+        ]
+      },
+      ca_unemp: {
+        cat: 'Canada',
+        title: 'Canada Unemployment Rate',
+        badge: '6.4% (Improving)',
+        badgeType: 'amber',
+        rate: 6.4,
+        prev: 6.7,
+        statusNote: 'Tracks Canadian labour & household stress — early warning for bank loan-loss provisions, mortgage arrears, and TSX earnings.',
+        impact: 'Canadian banks (VDY, BK, DFN, DGS), TSX',
+        asOf: 'StatCan Nov 2026',
+        fields: [
+          { key: 'rate', label: 'Unemployment Rate (%)', type: 'number', step: '0.1' },
+          { key: 'prev', label: 'Prior Month (%)', type: 'number', step: '0.1' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'FRED LRUNTTTTCAM156S', url: 'https://fred.stlouisfed.org/series/LRUNTTTTCAM156S' }
+        ]
+      },
       china_m: {
         cat: 'China',
         title: 'China M1 & M2 Money Supply',
@@ -807,8 +886,8 @@
     }
   };
 
-  var CATEGORIES = ['All', 'Inflation & Rates', 'Growth & Energy', 'Liquidity & Debt', 'China', 'AI & Gold'];
-  var CARD_ORDER = ['pce', 'fed', 'ust', 'credit_spread', 'gdp', 'ai_capex', 'debt', 'spread_useu', 'oil', 'gold_cb', 'china_m', 'china_demand'];
+  var CATEGORIES = ['All', 'Inflation & Rates', 'Growth & Energy', 'Liquidity & Debt', 'Canada', 'China', 'AI & Gold'];
+  var CARD_ORDER = ['pce', 'fed', 'ust', 'credit_spread', 'gdp', 'ai_capex', 'debt', 'spread_useu', 'oil', 'gold_cb', 'ca_rates', 'ca_cpi', 'ca_yield', 'ca_unemp', 'china_m', 'china_demand'];
   var activeCategory = 'All';
   var editingKey = null;
   var state = loadState();
@@ -1171,6 +1250,53 @@
         '<div style="font-size:0.73em;color:#9eb0c8;margin-top:3px;"><strong>Earnings channel:</strong> Higher spreads &rarr; higher refinancing cost &rarr; margin &amp; FCF squeeze (esp. leveraged firms &amp; small caps).</div>' +
       '</div>';
     }
+    if (key === 'ca_rates') {
+      var hasCa = isSet(item.usRate) && isSet(item.bocRate);
+      var caDiff = hasCa ? Number(item.usRate) - Number(item.bocRate) : 0;
+      var caW = hasCa ? Math.min(50, Math.abs(caDiff) / 3 * 50) : 0;
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>US − Canada Spread (pp)</span><span>USD/CAD: ' + (isSet(item.usdCad) ? num(item.usdCad, 4) : 'Live fetch') + '</span></div>' +
+        '<div class="pce-checks" style="grid-template-columns:repeat(3,1fr);margin-bottom:6px;">' +
+          '<div class="pce-box"><div class="m-lbl">BoC Rate</div><div class="m-val c-blue">' + (isSet(item.bocRate) ? num(item.bocRate, 2) + '%' : '—') + '</div></div>' +
+          '<div class="pce-box"><div class="m-lbl">Fed Rate</div><div class="m-val c-amber">' + (isSet(item.usRate) ? num(item.usRate, 2) + '%' : '—') + '</div></div>' +
+          '<div class="pce-box"><div class="m-lbl">US − CA</div><div class="m-val">' + (hasCa ? (caDiff >= 0 ? '+' : '') + num(caDiff, 2) : '—') + '</div></div>' +
+        '</div>' +
+        '<div class="meter-track" style="height:10px;"><div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:#fff;"></div>' +
+          (hasCa ? '<div style="position:absolute;top:0;bottom:0;' + (caDiff >= 0 ? 'left:50%;background:#64b5f6;' : 'right:50%;background:#4caf50;') + 'width:' + caW + '%;"></div>' : '') + '</div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:0.7em;color:#9eb0c8;"><span>CAD Stronger (&minus;)</span><span>USD Stronger (+)</span></div>' +
+      '</div>';
+    }
+    if (key === 'ca_cpi') {
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Canada Inflation vs. 2.0% BoC Target (YoY %)</span><span>Target: 2.0%</span></div>' +
+        '<div class="pce-checks">' +
+          '<div class="pce-box ' + (isSet(item.trim) ? (Math.abs(item.trim - 2) <= 0.5 ? 'cool' : 'hot') : '') + '"><div class="m-lbl">CPI-trim</div><div class="m-val">' + (isSet(item.trim) ? num(item.trim, 1) + '%' : '—') + '</div></div>' +
+          '<div class="pce-box ' + (isSet(item.median) ? (Math.abs(item.median - 2) <= 0.5 ? 'cool' : 'hot') : '') + '"><div class="m-lbl">CPI-median</div><div class="m-val">' + (isSet(item.median) ? num(item.median, 1) + '%' : '—') + '</div></div>' +
+          '<div class="pce-box"><div class="m-lbl">Headline</div><div class="m-val">' + (isSet(item.headline) ? num(item.headline, 1) + '%' : '—') + '</div></div>' +
+        '</div>' +
+      '</div>';
+    }
+    if (key === 'ca_yield') {
+      var cy = isSet(item.y10) ? Number(item.y10) : 0;
+      var cPct = Math.min(100, Math.max(0, ((cy - 2) / 4) * 100));
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>10Y GoC Yield (Scale: 2%–6%)</span><span>' + (isSet(item.y10) ? num(item.y10, 2) + '%' : '—') + '</span></div>' +
+        '<div class="meter-track"><div class="meter-zone" style="left:37.5%;width:25%;"></div>' +
+          (isSet(item.y10) ? '<div class="meter-pin" style="left:' + cPct.toFixed(1) + '%;background:#64b5f6;"></div>' : '') + '</div>' +
+        '<div style="font-size:0.72em;color:#9eb0c8;">Shaded band (3.5%–4.5%): key yield competition zone for CAD income ETFs.</div>' +
+      '</div>';
+    }
+    if (key === 'ca_unemp') {
+      var ur = isSet(item.rate) ? Number(item.rate) : null;
+      var pr = isSet(item.prev) ? Number(item.prev) : null;
+      var dStr = (ur !== null && pr !== null) ? ((ur - pr >= 0 ? '+' : '') + num(ur - pr, 1) + ' pp MoM') : '';
+      var uPct = ur !== null ? Math.min(100, Math.max(0, ((ur - 4) / 5) * 100)) : 0;
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Unemployment Rate (Scale: 4%–9%)</span><span>' + esc(dStr) + '</span></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + uPct.toFixed(1) + '%;background:' + (ur !== null && ur >= 6.5 ? '#f44336' : '#ffd54f') + ';"></div></div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:0.78em;margin-top:4px;"><span>Current: <strong>' + (ur !== null ? num(ur, 1) + '%' : '—') + '</strong></span><span style="color:#9eb0c8;">Prior: ' + (pr !== null ? num(pr, 1) + '%' : '—') + '</span></div>' +
+      '</div>';
+    }
     if (key === 'china_m') {
       var hasM = isSet(item.m1) && isSet(item.m2);
       var gap = hasM ? (Number(item.m1) - Number(item.m2)) : null;
@@ -1321,6 +1447,10 @@
     if (key === 'oil') return isSet(item.wti) ? '$' + num(item.wti, 1) + ' WTI' : '—';
     if (key === 'debt') return '$' + num(item.debtT, 1) + 'T';
     if (key === 'credit_spread') return isSet(item.oas) ? num(item.oas, 2) + '% (' + Math.round(item.oas * 100) + ' bps)' : '—';
+    if (key === 'ca_rates') return isSet(item.bocRate) ? num(item.bocRate, 2) + '%' + (isSet(item.usdCad) ? ' / ' + num(item.usdCad, 3) : '') : '—';
+    if (key === 'ca_cpi') return isSet(item.trim) ? 'Trim ' + num(item.trim, 1) + '% / Med ' + num(item.median, 1) + '%' : '—';
+    if (key === 'ca_yield') return isSet(item.y10) ? num(item.y10, 2) + '%' : '—';
+    if (key === 'ca_unemp') return isSet(item.rate) ? num(item.rate, 1) + '%' : '—';
     if (key === 'china_m') return (isSet(item.m1) ? 'M1 ' + num(item.m1, 1) + '%' : 'M1 —') + ' / ' + (isSet(item.m2) ? 'M2 ' + num(item.m2, 1) + '%' : 'M2 —');
     if (key === 'china_demand') return isSet(item.cpi) ? 'CPI ' + num(item.cpi, 1) + '%' : '—';
     if (key === 'ai_capex') return isSet(item.fcfB) ? 'FCF $' + num(item.fcfB, 0) + 'B' : esc(item.trend || '—');
@@ -1423,6 +1553,9 @@
       ['oil', 'wti', 'WTI $/bbl'], ['oil', 'brent', 'Brent $/bbl'], ['oil', 'badge', 'Signal'],
       ['debt', 'debtT', 'Public Debt $T'], ['debt', 'tgaB', 'TGA $B'], ['debt', 'tgaMode', 'TGA Phase'],
       ['credit_spread', 'oas', 'HY OAS %'], ['credit_spread', 'badge', 'Signal'],
+      ['ca_rates', 'bocRate', 'BoC Rate %'], ['ca_rates', 'usdCad', 'USD/CAD'],
+      ['ca_cpi', 'trim', 'CPI-trim %'], ['ca_cpi', 'median', 'CPI-median %'],
+      ['ca_yield', 'y10', 'CA 10Y %'], ['ca_unemp', 'rate', 'CA Unemp %'],
       ['china_m', 'm2', 'M2 YoY %'], ['china_demand', 'cpi', 'CPI YoY %'],
       ['ai_capex', 'capexB', 'CapEx $B'], ['ai_capex', 'fcfB', 'FCF $B'], ['ai_capex', 'badge', 'Signal']
     ];
@@ -1729,6 +1862,35 @@
           ind.credit_spread.badge = 'Crisis (' + bps + ' bps)';
           ind.credit_spread.badgeType = 'red';
         }
+      }
+      if (data.ca_rates && ind.ca_rates) {
+        if (isSet(data.ca_rates.bocRate)) ind.ca_rates.bocRate = data.ca_rates.bocRate;
+        if (isSet(data.ca_rates.usdCad)) ind.ca_rates.usdCad = data.ca_rates.usdCad;
+        if (data.fed && isSet(data.fed.fedRate)) ind.ca_rates.usRate = data.fed.fedRate;
+        if (data.ca_rates.asOf) ind.ca_rates.asOf = data.ca_rates.asOf;
+        if (isSet(ind.ca_rates.usRate) && isSet(ind.ca_rates.bocRate)) {
+          var cd = ind.ca_rates.usRate - ind.ca_rates.bocRate;
+          ind.ca_rates.badge = num(ind.ca_rates.bocRate, 2) + '% (Spread ' + (cd >= 0 ? '+' : '') + num(cd, 2) + ' pp)';
+        }
+      }
+      if (data.ca_cpi && ind.ca_cpi) {
+        if (isSet(data.ca_cpi.trim)) ind.ca_cpi.trim = data.ca_cpi.trim;
+        if (isSet(data.ca_cpi.median)) ind.ca_cpi.median = data.ca_cpi.median;
+        if (isSet(data.ca_cpi.headline)) ind.ca_cpi.headline = data.ca_cpi.headline;
+        if (data.ca_cpi.asOf) ind.ca_cpi.asOf = data.ca_cpi.asOf;
+      }
+      if (data.ca_yield && isSet(data.ca_yield.y10) && ind.ca_yield) {
+        ind.ca_yield.y10 = data.ca_yield.y10;
+        ind.ca_yield.asOf = data.ca_yield.asOf || ind.ca_yield.asOf;
+        ind.ca_yield.badge = num(data.ca_yield.y10, 2) + '% Yield Watch';
+      }
+      if (data.ca_unemp && isSet(data.ca_unemp.rate) && ind.ca_unemp) {
+        ind.ca_unemp.rate = data.ca_unemp.rate;
+        if (isSet(data.ca_unemp.prev)) ind.ca_unemp.prev = data.ca_unemp.prev;
+        ind.ca_unemp.asOf = data.ca_unemp.asOf || ind.ca_unemp.asOf;
+        var trendTxt = (isSet(ind.ca_unemp.prev) && ind.ca_unemp.rate < ind.ca_unemp.prev) ? 'Improving' : 'Rising';
+        ind.ca_unemp.badge = num(ind.ca_unemp.rate, 1) + '% (' + trendTxt + ')';
+        ind.ca_unemp.badgeType = trendTxt === 'Improving' ? 'amber' : 'red';
       }
 
       persistState();
