@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.26">
+    <meta name="version" content="5.7.27">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -6553,7 +6553,7 @@ function renderGroupTable(groupTitle, groupPositions, totalLabel) {
               <th style="border-left:2px solid #444; color: #4caf50" class="text-right">ACB</th>
               <th class="text-right">Basis</th>
               <th class="text-right">Basis G/L</th>
-              <th style="border-left:2px solid #444; color: #4caf50" class="text-right">ACB since Landing</th>
+              <th style="border-left:2px solid #444; color: #4caf50" class="text-right" title="ACB since landing">ACB@L</th>
               <th class="text-right">Total ACB</th>
               <th class="text-right">Basis G/L</th>
               <th>CCY</th>
@@ -7128,7 +7128,7 @@ function applyPortfolioBasisVisibility() {
     });
 }
 
-function portfolioBasisHeading(key, label) {
+function portfolioBasisHeading(key, label, title) {
   var expanded = !!portfolioBasisExpanded[key];
 
   return (
@@ -7137,7 +7137,10 @@ function portfolioBasisHeading(key, label) {
       'aria-expanded="' + String(expanded) + '" ' +
       'onclick="togglePortfolioBasis(\'' + key + '\')">' +
       (expanded ? '[-]' : '[+]') +
-    '</button> ' + esc(label)
+    '</button> ' +
+    (title
+      ? '<span title="' + esc(title) + '" style="cursor:help;">' + esc(label) + '</span>'
+      : esc(label))
   );
 }
 
@@ -7285,7 +7288,9 @@ function enhancePortfolioTables_(root, source) {
       fifo, source === 'IBKR' ? 'Avg (FIFO)' : 'ACB'
     );
     head.cells[10].innerHTML = portfolioBasisHeading(
-      acb, source === 'IBKR' ? 'Avg (ACB)' : 'ACB since landing'
+      acb,
+      source === 'IBKR' ? 'Avg (ACB)' : 'ACB@L',
+      source === 'IBKR' ? '' : 'ACB since landing'
     );
     var account = source === 'HSBC' ? '__HSBC_VISIBLE__'
       : accountKey(table.dataset.portAccount);
