@@ -236,6 +236,45 @@
     }
     .pce-box.cool { border-color: var(--green); background: rgba(76,175,80,0.14); }
     .pce-box.hot { border-color: var(--red); background: rgba(244,67,54,0.12); }
+    .alert-banner {
+      display: none;
+      background: rgba(76, 175, 80, 0.16);
+      border: 1px solid var(--green);
+      border-left: 5px solid var(--green);
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+      color: #c8e6c9;
+      font-size: 0.9em;
+      font-weight: bold;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .alert-banner.show { display: flex; }
+    .pce-release {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: rgba(100, 181, 246, 0.1);
+      border: 1px solid rgba(100, 181, 246, 0.28);
+      font-size: 0.76em;
+      color: var(--blue);
+    }
+    .pce-inline-alert {
+      margin-top: 8px;
+      padding: 7px 10px;
+      border-radius: 5px;
+      background: rgba(76, 175, 80, 0.18);
+      border: 1px solid var(--green);
+      color: #a5d6a7;
+      font-size: 0.78em;
+      font-weight: bold;
+    }
     .pce-box .m-lbl { font-size: 0.72em; color: var(--muted); font-family: Arial, sans-serif; }
     .pce-box .m-val { font-size: 1.05em; font-weight: bold; margin-top: 2px; }
 
@@ -332,6 +371,11 @@
     <span id="save-state"></span>
   </div>
 
+  <div class="alert-banner" id="pce-global-alert" role="alert">
+    <span id="pce-global-alert-text"></span>
+    <span class="badge badge-green">3/3 &lt; 0.25%</span>
+  </div>
+
   <div class="kpi-strip" id="kpi-strip"></div>
 
   <div class="controls">
@@ -388,15 +432,22 @@
         mom1: 0.31,
         mom2: 0.28,
         mom3: 0.27,
-        momLabels: ['M-2', 'M-1', 'Latest'],
+        mom1Label: '0826',
+        mom2Label: '0926',
+        mom3Label: '1026',
+        nextRelease: '2026-12-23',
         statusNote: 'Need 3 consecutive monthly gains < 0.25% to signal rate-hike pressure is cooling.',
         impact: 'Rates, growth equities, gold',
         asOf: 'Brief baseline',
         fields: [
           { key: 'yoy', label: 'Core PCE YoY (%)', type: 'number', step: '0.01' },
+          { key: 'mom1Label', label: 'Month -2 (MMYY)', type: 'text' },
           { key: 'mom1', label: 'Month -2 MoM (%)', type: 'number', step: '0.01' },
+          { key: 'mom2Label', label: 'Month -1 (MMYY)', type: 'text' },
           { key: 'mom2', label: 'Month -1 MoM (%)', type: 'number', step: '0.01' },
+          { key: 'mom3Label', label: 'Latest Month (MMYY)', type: 'text' },
           { key: 'mom3', label: 'Latest Month MoM (%)', type: 'number', step: '0.01' },
+          { key: 'nextRelease', label: 'Next Announcement (YYYY-MM-DD)', type: 'text' },
           { key: 'asOf', label: 'As-of date / note', type: 'text' }
         ],
         links: [
@@ -678,8 +729,65 @@
     } catch (e) {}
   }
 
+  var PCE_SCHEDULE = [
+    { date: '2026-12-23', report: 'Nov 2026' },
+    { date: '2027-01-28', report: 'Dec 2026' },
+    { date: '2027-02-25', report: 'Jan 2027' }
+  ];
+
+  function getNextPceRelease(item) {
+    var today = new Date();
+    var todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    var override = String(item.nextRelease || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(override)) {
+      var parts = override.split('-');
+      var oUtc = Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      var oDays = Math.round((oUtc - todayUtc) / 86400000);
+      if (oDays >= 0) {
+        var match = PCE_SCHEDULE.find(function (s) { return s.date === override; });
+        return { date: override, report: match ? match.report : '', days: oDays };
+      }
+    }
+    for (var i = 0; i < PCE_SCHEDULE.length; i++) {
+      var s = PCE_SCHEDULE[i];
+      var p = s.date.split('-');
+      var sUtc = Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+      var days = Math.round((sUtc - todayUtc) / 86400000);
+      if (days >= 0) return { date: s.date, report: s.report, days: days };
+    }
+    return override ? { date: override, report: '', days: null } : null;
+  }
+
+  function formatCountdown(days) {
+    if (days === null || days === undefined) return 'Check BEA';
+    if (days === 0) return 'Today (8:30 AM ET)';
+    if (days === 1) return 'Tomorrow (8:30 AM ET)';
+    if (days > 1) return 'In ' + days + ' days';
+    return 'Passed — update';
+  }
+
   function countCoolPceMonths(p) {
     return [p.mom1, p.mom2, p.mom3].filter(function (v) { return isSet(v) && Number(v) < 0.25; }).length;
+  }
+
+  function isPceCoolingMet(p) {
+    return countCoolPceMonths(p) === 3;
+  }
+
+  function renderPceGlobalAlert() {
+    var p = state.indicators.pce;
+    var el = document.getElementById('pce-global-alert');
+    var txt = document.getElementById('pce-global-alert-text');
+    if (!el || !txt) return;
+    if (isPceCoolingMet(p)) {
+      txt.textContent = 'ALERT: Core PCE cooling criteria met — ' +
+        (p.mom1Label || 'M-2') + ' (' + num(p.mom1, 2) + '%), ' +
+        (p.mom2Label || 'M-1') + ' (' + num(p.mom2, 2) + '%), and ' +
+        (p.mom3Label || 'Latest') + ' (' + num(p.mom3, 2) + '%) are all below 0.25% MoM. Rate-hike pressure cooling signal triggered.';
+      el.classList.add('show');
+    } else {
+      el.classList.remove('show');
+    }
   }
 
   function renderKpis() {
@@ -696,8 +804,10 @@
       {
         label: 'Core PCE YoY',
         val: isSet(p.yoy) ? num(p.yoy, 2) + '%' : '—',
-        cls: isSet(p.yoy) && p.yoy >= 3 ? 'c-red' : isSet(p.yoy) && p.yoy <= 2 ? 'c-green' : 'c-amber',
-        note: 'Cool MoM (<0.25%): ' + coolCount + '/3 months'
+        cls: isPceCoolingMet(p) ? 'c-green' : isSet(p.yoy) && p.yoy >= 3 ? 'c-red' : isSet(p.yoy) && p.yoy <= 2 ? 'c-green' : 'c-amber',
+        note: isPceCoolingMet(p)
+          ? 'ALERT: 3/3 MoM < 0.25% (cooling!)'
+          : 'Cool MoM (<0.25%): ' + coolCount + '/3 months'
       },
       {
         label: 'US 10Y / 30Y Yields',
@@ -744,20 +854,30 @@
   function renderViz(key, item) {
     if (key === 'pce') {
       var coolCount = countCoolPceMonths(item);
+      var met = coolCount === 3;
       var pct = Math.min(100, Math.max(0, (Number(item.yoy || 0) / 5) * 100));
       var targetPct = (2 / 5) * 100;
+      var mLabels = [item.mom1Label || '0826', item.mom2Label || '0926', item.mom3Label || '1026'];
       var boxes = [item.mom1, item.mom2, item.mom3].map(function (v, idx) {
         var cool = isSet(v) && Number(v) < 0.25;
         return '<div class="pce-box ' + (isSet(v) ? (cool ? 'cool' : 'hot') : '') + '">' +
-          '<div class="m-lbl">' + esc(item.momLabels[idx] || ('M' + (idx + 1))) + '</div>' +
+          '<div class="m-lbl" style="font-weight:bold;color:#e0e0e0;">' + esc(mLabels[idx]) + '</div>' +
           '<div class="m-val">' + (isSet(v) ? num(v, 2) + '%' : '—') + '</div>' +
           '<div class="m-lbl">' + (isSet(v) ? (cool ? '&lt; 0.25% OK' : '&ge; 0.25% Hot') : 'No data') + '</div>' +
         '</div>';
       }).join('');
+      var nextRel = getNextPceRelease(item);
+      var relHtml = nextRel
+        ? '<div class="pce-release"><span>Next release' + (nextRel.report ? ' (' + esc(nextRel.report) + ')' : '') + ': <strong>' + esc(nextRel.date) + '</strong></span><span>' + esc(formatCountdown(nextRel.days)) + '</span></div>'
+        : '';
+      var alertHtml = met
+        ? '<div class="pce-inline-alert">ALERT: 3 consecutive months &lt; 0.25% MoM met — rate-hike pressure cooling!</div>'
+        : '';
       return '<div class="viz-box">' +
         '<div class="viz-caption"><span>Core PCE YoY vs 2.0% Fed Target</span><span>' + coolCount + '/3 cool months</span></div>' +
-        '<div class="meter-track"><div class="meter-fill" style="width:' + pct + '%;background:' + (Number(item.yoy) >= 3 ? '#f44336' : Number(item.yoy) > 2 ? '#ffd54f' : '#4caf50') + ';"></div><div class="meter-pin" style="left:' + targetPct + '%;" title="Fed 2% Target"></div></div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + pct + '%;background:' + (met ? '#4caf50' : Number(item.yoy) >= 3 ? '#f44336' : Number(item.yoy) > 2 ? '#ffd54f' : '#4caf50') + ';"></div><div class="meter-pin" style="left:' + targetPct + '%;" title="Fed 2% Target"></div></div>' +
         '<div class="pce-checks">' + boxes + '</div>' +
+        relHtml + alertHtml +
       '</div>';
     }
 
@@ -993,6 +1113,7 @@
 
   function renderAll() {
     document.getElementById('last-updated').textContent = 'Updated: ' + (state.updatedAt || '—');
+    renderPceGlobalAlert();
     renderKpis();
     renderPills();
     renderCardsAndTable();
@@ -1032,6 +1153,7 @@
   window.saveEditModal = function () {
     if (!editingKey) return;
     var item = state.indicators[editingKey];
+    var wasPceMet = editingKey === 'pce' && isPceCoolingMet(item);
     item.fields.forEach(function (f) {
       var el = document.getElementById('ef-' + f.key);
       if (!el) return;
@@ -1040,9 +1162,22 @@
     });
     item.badge = document.getElementById('ef-badge').value.trim() || item.badge;
     item.statusNote = document.getElementById('ef-statusNote').value.trim() || item.statusNote;
+    if (editingKey === 'pce') {
+      if (isPceCoolingMet(item)) {
+        item.badge = 'Cooling Met (3/3)';
+        item.badgeType = 'green';
+      } else if (wasPceMet) {
+        item.badge = isSet(item.yoy) && Number(item.yoy) >= 3 ? 'Elevated (>3%)' : 'Cooling Watch';
+        item.badgeType = isSet(item.yoy) && Number(item.yoy) >= 3 ? 'red' : 'amber';
+      }
+    }
+    var nowPceMet = editingKey === 'pce' && isPceCoolingMet(item);
     persistState();
     window.closeEditModal();
     renderAll();
+    if (nowPceMet && !wasPceMet) {
+      alert('Core PCE ALERT: 3 consecutive monthly gains are below 0.25% MoM! Rate-hike pressure is cooling.');
+    }
   };
 
   window.resetDefaults = function () {
