@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.5.0">
+  <meta name="version" content="1.5.1">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -808,6 +808,7 @@
   };
 
   var CATEGORIES = ['All', 'Inflation & Rates', 'Growth & Energy', 'Liquidity & Debt', 'China', 'AI & Gold'];
+  var CARD_ORDER = ['credit_spread', 'gdp', 'debt', 'spread_useu', 'oil', 'pce', 'fed', 'ust', 'china_m', 'china_demand', 'ai_capex', 'gold_cb'];
   var activeCategory = 'All';
   var editingKey = null;
   var state = loadState();
@@ -1329,7 +1330,14 @@
 
   function renderCardsAndTable() {
     var q = (document.getElementById('search-box').value || '').trim().toLowerCase();
-    var keys = Object.keys(state.indicators);
+    var keys = Object.keys(state.indicators).sort(function (a, b) {
+      var ia = CARD_ORDER.indexOf(a);
+      var ib = CARD_ORDER.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.localeCompare(b);
+    });
     var visible = keys.filter(function (k) {
       var item = state.indicators[k];
       if (activeCategory !== 'All' && item.cat !== activeCategory) return false;
