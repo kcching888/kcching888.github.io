@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.6.0">
+  <meta name="version" content="1.7.0">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -488,7 +488,7 @@
 (function () {
   'use strict';
 
-  var STORAGE_KEY = 'macro_dashboard_state_v8';
+  var STORAGE_KEY = 'macro_dashboard_state_v9';
   var CHANGELOG_KEY = 'macro_change_log_v1';
   var updatedKeysThisSession = Object.create(null);
 
@@ -887,7 +887,7 @@
   };
 
   var CATEGORIES = ['All', 'Inflation & Rates', 'Growth & Energy', 'Liquidity & Debt', 'Canada', 'China', 'AI & Gold'];
-  var CARD_ORDER = ['pce', 'fed', 'ust', 'credit_spread', 'gdp', 'ai_capex', 'debt', 'spread_useu', 'oil', 'gold_cb', 'ca_rates', 'ca_cpi', 'ca_yield', 'ca_unemp', 'china_m', 'china_demand'];
+  var CARD_ORDER = ['pce', 'fed', 'ust', 'credit_spread', 'gdp', 'ai_capex', 'debt', 'spread_useu', 'oil', 'ca_rates', 'ca_cpi', 'ca_yield', 'ca_unemp', 'china_m', 'china_demand', 'gold_cb'];
   var activeCategory = 'All';
   var editingKey = null;
   var state = loadState();
@@ -1250,6 +1250,39 @@
         '<div style="font-size:0.73em;color:#9eb0c8;margin-top:3px;"><strong>Earnings channel:</strong> Higher spreads &rarr; higher refinancing cost &rarr; margin &amp; FCF squeeze (esp. leveraged firms &amp; small caps).</div>' +
       '</div>';
     }
+    function renderMiniLineChart_(history, color, suffix, decimals, caption) {
+      if (!Array.isArray(history) || history.length < 2) {
+        return '<div style="font-size:0.72em;color:#9eb0c8;margin-top:6px;">12M chart loads automatically on live refresh.</div>';
+      }
+      var vals = history.map(function (h) { return Number(h.value); }).filter(isFinite);
+      if (vals.length < 2) return '';
+      var minV = Math.min.apply(null, vals);
+      var maxV = Math.max.apply(null, vals);
+      var pad = (maxV - minV) * 0.25 || 0.2;
+      var lo = minV - pad, hi = maxV + pad;
+      var W = 380, padL = 22, padR = 22, plotW = W - padL - padR;
+      var step = plotW / (history.length - 1);
+      var xOf = function (i) { return padL + i * step; };
+      var yOf = function (v) { return 54 - ((Number(v) - lo) / (hi - lo)) * 38; };
+      var pts = history.map(function (h, i) { return xOf(i).toFixed(1) + ',' + yOf(h.value).toFixed(1); }).join(' ');
+      var dots = history.map(function (h, i) {
+        var showLbl = i === 0 || i === history.length - 1 || i % 3 === 0;
+        return '<circle cx="' + xOf(i).toFixed(1) + '" cy="' + yOf(h.value).toFixed(1) + '" r="2.6" fill="' + color + '"><title>' + esc(h.label) + ': ' + num(h.value, decimals) + suffix + '</title></circle>' +
+          (showLbl ? '<text x="' + xOf(i).toFixed(1) + '" y="' + (yOf(h.value) - 6).toFixed(1) + '" text-anchor="middle" fill="#fff" font-size="8.5" font-weight="bold">' + num(h.value, decimals) + suffix + '</text>' : '');
+      }).join('');
+      var xLabels = history.map(function (h, i) {
+        if (i !== 0 && i !== history.length - 1 && i % 3 !== 0) return '';
+        return '<text x="' + xOf(i).toFixed(1) + '" y="68" text-anchor="middle" fill="#9eb0c8" font-size="8.5">' + esc(h.label) + '</text>';
+      }).join('');
+      return '<div style="margin-top:8px;">' +
+        '<div style="font-size:0.7em;color:#9eb0c8;margin-bottom:2px;">' + esc(caption) + '</div>' +
+        '<svg viewBox="0 0 380 74" width="100%" height="74">' +
+          '<line x1="' + padL + '" y1="56" x2="' + (W - padR) + '" y2="56" stroke="#1e4278" stroke-width="1"/>' +
+          '<polyline fill="none" stroke="' + color + '" stroke-width="2" points="' + pts + '"/>' +
+          dots + xLabels +
+        '</svg></div>';
+    }
+
     if (key === 'ca_rates') {
       var hasCa = isSet(item.usRate) && isSet(item.bocRate);
       var caDiff = hasCa ? Number(item.usRate) - Number(item.bocRate) : 0;
@@ -1264,6 +1297,7 @@
         '<div class="meter-track" style="height:10px;"><div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:#fff;"></div>' +
           (hasCa ? '<div style="position:absolute;top:0;bottom:0;' + (caDiff >= 0 ? 'left:50%;background:#64b5f6;' : 'right:50%;background:#4caf50;') + 'width:' + caW + '%;"></div>' : '') + '</div>' +
         '<div style="display:flex;justify-content:space-between;font-size:0.7em;color:#9eb0c8;"><span>CAD Stronger (&minus;)</span><span>USD Stronger (+)</span></div>' +
+        renderMiniLineChart_(item.history, '#64b5f6', '', 3, 'USD/CAD — Past 12 Months (BoC)') +
       '</div>';
     }
     if (key === 'ca_cpi') {
@@ -1274,6 +1308,7 @@
           '<div class="pce-box ' + (isSet(item.median) ? (Math.abs(item.median - 2) <= 0.5 ? 'cool' : 'hot') : '') + '"><div class="m-lbl">CPI-median</div><div class="m-val">' + (isSet(item.median) ? num(item.median, 1) + '%' : '—') + '</div></div>' +
           '<div class="pce-box"><div class="m-lbl">Headline</div><div class="m-val">' + (isSet(item.headline) ? num(item.headline, 1) + '%' : '—') + '</div></div>' +
         '</div>' +
+        renderMiniLineChart_(item.history, '#4caf50', '%', 1, 'CPI-trim YoY — Past 12 Months (BoC)') +
       '</div>';
     }
     if (key === 'ca_yield') {
@@ -1284,6 +1319,7 @@
         '<div class="meter-track"><div class="meter-zone" style="left:37.5%;width:25%;"></div>' +
           (isSet(item.y10) ? '<div class="meter-pin" style="left:' + cPct.toFixed(1) + '%;background:#64b5f6;"></div>' : '') + '</div>' +
         '<div style="font-size:0.72em;color:#9eb0c8;">Shaded band (3.5%–4.5%): key yield competition zone for CAD income ETFs.</div>' +
+        renderMiniLineChart_(item.history, '#ffd54f', '%', 2, 'Canada 10Y GoC Yield — Past 12 Months (BoC)') +
       '</div>';
     }
     if (key === 'ca_unemp') {
@@ -1295,6 +1331,7 @@
         '<div class="viz-caption"><span>Unemployment Rate (Scale: 4%–9%)</span><span>' + esc(dStr) + '</span></div>' +
         '<div class="meter-track"><div class="meter-fill" style="width:' + uPct.toFixed(1) + '%;background:' + (ur !== null && ur >= 6.5 ? '#f44336' : '#ffd54f') + ';"></div></div>' +
         '<div style="display:flex;justify-content:space-between;font-size:0.78em;margin-top:4px;"><span>Current: <strong>' + (ur !== null ? num(ur, 1) + '%' : '—') + '</strong></span><span style="color:#9eb0c8;">Prior: ' + (pr !== null ? num(pr, 1) + '%' : '—') + '</span></div>' +
+        renderMiniLineChart_(item.history, '#e94560', '%', 1, 'Canada Unemployment — Past 12 Months (FRED)') +
       '</div>';
     }
     if (key === 'china_m') {
@@ -1866,6 +1903,7 @@
       if (data.ca_rates && ind.ca_rates) {
         if (isSet(data.ca_rates.bocRate)) ind.ca_rates.bocRate = data.ca_rates.bocRate;
         if (isSet(data.ca_rates.usdCad)) ind.ca_rates.usdCad = data.ca_rates.usdCad;
+        if (Array.isArray(data.ca_rates.history) && data.ca_rates.history.length) ind.ca_rates.history = data.ca_rates.history;
         if (data.fed && isSet(data.fed.fedRate)) ind.ca_rates.usRate = data.fed.fedRate;
         if (data.ca_rates.asOf) ind.ca_rates.asOf = data.ca_rates.asOf;
         if (isSet(ind.ca_rates.usRate) && isSet(ind.ca_rates.bocRate)) {
@@ -1877,16 +1915,19 @@
         if (isSet(data.ca_cpi.trim)) ind.ca_cpi.trim = data.ca_cpi.trim;
         if (isSet(data.ca_cpi.median)) ind.ca_cpi.median = data.ca_cpi.median;
         if (isSet(data.ca_cpi.headline)) ind.ca_cpi.headline = data.ca_cpi.headline;
+        if (Array.isArray(data.ca_cpi.history) && data.ca_cpi.history.length) ind.ca_cpi.history = data.ca_cpi.history;
         if (data.ca_cpi.asOf) ind.ca_cpi.asOf = data.ca_cpi.asOf;
       }
       if (data.ca_yield && isSet(data.ca_yield.y10) && ind.ca_yield) {
         ind.ca_yield.y10 = data.ca_yield.y10;
+        if (Array.isArray(data.ca_yield.history) && data.ca_yield.history.length) ind.ca_yield.history = data.ca_yield.history;
         ind.ca_yield.asOf = data.ca_yield.asOf || ind.ca_yield.asOf;
         ind.ca_yield.badge = num(data.ca_yield.y10, 2) + '% Yield Watch';
       }
       if (data.ca_unemp && isSet(data.ca_unemp.rate) && ind.ca_unemp) {
         ind.ca_unemp.rate = data.ca_unemp.rate;
         if (isSet(data.ca_unemp.prev)) ind.ca_unemp.prev = data.ca_unemp.prev;
+        if (Array.isArray(data.ca_unemp.history) && data.ca_unemp.history.length) ind.ca_unemp.history = data.ca_unemp.history;
         ind.ca_unemp.asOf = data.ca_unemp.asOf || ind.ca_unemp.asOf;
         var trendTxt = (isSet(ind.ca_unemp.prev) && ind.ca_unemp.rate < ind.ca_unemp.prev) ? 'Improving' : 'Rising';
         ind.ca_unemp.badge = num(ind.ca_unemp.rate, 1) + '% (' + trendTxt + ')';
