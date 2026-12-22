@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.40">
+    <meta name="version" content="5.7.41">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -3611,9 +3611,19 @@ document.getElementById('perf-stats').innerHTML = `
 
     
 var lastFullPerfContext = { perfData: perfData, unrealizedLedger: unrealizedLedger, realizedRows: realizedRows, startDate: startDate, endDate: endDate, unrealized: unrealized };
+  const liveHoldingsMV = (function() {
+    var pos = Array.isArray(unrealizedLedger.positions) ? unrealizedLedger.positions : [];
+    if (pos.length) {
+      return pos.reduce(function(sum, p) {
+        return sum + (parseFloat(p.marketValueCAD != null ? p.marketValueCAD : (p.marketValue * (p.exchRate || 1))) || 0);
+      }, 0);
+    }
+    return num(unrealizedLedger.totals && unrealizedLedger.totals.marketValue, investedACB + unrealized);
+  })();
+
   const rowsForChart = perfChartGranularity === 'monthly'
-    ? computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealized, latestEquity)
-    : computeAnnualPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealized, latestEquity);
+    ? computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealized, liveHoldingsMV)
+    : computeAnnualPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealized, liveHoldingsMV);
 lastAnnualRows = rowsForChart;
 renderPerfAnnualChart(rowsForChart);
     
@@ -4193,7 +4203,7 @@ for (let v = -stepSize; v >= niceMin && iterGuard2b < 1000; v -= stepSize, iterG
     </span>`;
   }).join('') + `<span style="display:inline-flex; align-items:center; gap:6px; margin-right:16px;">
       <span style="display:inline-block; width:12px; height:3px; background:#ffd54f; border-radius:2px;"></span>
-      <span style="font-size:12px; color:#ffd54f;">Market Value (End / Now)</span>
+      <span style="font-size:12px; color:#ffd54f;">Holdings MV (End / Now)</span>
     </span>`;
 
 const chartTitle = perfChartGranularity === 'monthly' ? 'Monthly Performance Composition' : 'Annual Performance Composition';
