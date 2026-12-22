@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.31">
+    <meta name="version" content="5.7.32">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -449,6 +449,7 @@
 <div class="content">
     
   <div id="page-portfolio">
+  <div id="port-macro-alert" style="display:none;margin-bottom:10px;padding:10px 14px;border-radius:6px;font-size:0.84em;background:rgba(100,181,246,0.14);border:1px solid #64b5f6;border-left:4px solid #64b5f6;color:#e3f2fd;"></div>
   <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
     <label style="font-size:0.85em; color:#aaa;">Source:</label>
     <span id="portfolio-source-checkboxes" style="display:inline-flex;align-items:center;gap:10px;font-size:.85em;color:#e0e0e0;">
@@ -10226,6 +10227,113 @@ setPortfolioSource=function(value){
   }
 })();
 
+
+// Cross-tab economic indicator update alert & Core PCE cooling badge.
+(function () {
+  'use strict';
+  var SEEN_KEY = 'portfolio_macro_alert_seen_at';
+  var LOG_KEY = 'macro_change_log_v1';
+  var STATE_KEY = 'macro_dashboard_state_v9';
+
+  function renderMacroAlertOnPortfolio() {
+    var banner = document.getElementById('port-macro-alert');
+    var navTab = document.getElementById('tab-macro');
+    if (!banner && !navTab) return;
+
+    var pceCooling = false;
+    try {
+      var stRaw = localStorage.getItem(STATE_KEY);
+      var st = stRaw ? JSON.parse(stRaw) : null;
+      var pce = st && st.indicators && st.indicators.pce;
+      if (pce) {
+        var coolCount = [pce.mom1, pce.mom2, pce.mom3].filter(function (v) {
+          return v !== null && v !== undefined && v !== '' && isFinite(Number(v)) && Number(v) < 0.25;
+        }).length;
+        pceCooling = coolCount === 3;
+      }
+    } catch (e) {}
+
+    var log = [];
+    try {
+      var logRaw = localStorage.getItem(LOG_KEY);
+      var parsed = logRaw ? JSON.parse(logRaw) : [];
+      if (Array.isArray(parsed)) log = parsed;
+    } catch (e) {}
+
+    var seenAt = '';
+    try { seenAt = localStorage.getItem(SEEN_KEY) || ''; } catch (e) {}
+
+    var unread = log.filter(function (entry) {
+      return entry && entry.time && (!seenAt || String(entry.time) > seenAt);
+    });
+
+    if (navTab) {
+      var oldBadge = navTab.querySelector('.macro-nav-badge');
+      if (oldBadge) oldBadge.remove();
+      if (pceCooling || unread.length) {
+        var badge = document.createElement('span');
+        badge.className = 'macro-nav-badge';
+        badge.textContent = pceCooling ? 'PCE 3/3' : String(unread.length);
+        badge.style.cssText = 'margin-left:6px;padding:1px 6px;border-radius:10px;font-size:0.72em;font-weight:bold;color:#fff;background:' + (pceCooling ? '#2e7d32' : '#1e88e5') + ';';
+        navTab.appendChild(badge);
+      }
+    }
+
+    if (!banner) return;
+    if (!pceCooling && !unread.length) {
+      banner.style.display = 'none';
+      return;
+    }
+
+    var isGreen = pceCooling && !unread.length;
+    banner.style.background = isGreen ? 'rgba(76,175,80,0.16)' : 'rgba(100,181,246,0.14)';
+    banner.style.borderColor = isGreen ? '#4caf50' : '#64b5f6';
+    banner.style.borderLeftColor = isGreen ? '#4caf50' : '#64b5f6';
+    banner.style.color = isGreen ? '#c8e6c9' : '#e3f2fd';
+
+    var parts = [];
+    if (pceCooling) {
+      parts.push('<strong style="color:#81c784;">Core PCE ALERT:</strong> 3 consecutive monthly readings below 0.25% MoM met.');
+    }
+    if (unread.length) {
+      var chips = unread.slice(0, 4).map(function (d) {
+        return '<span style="display:inline-block;margin:2px 6px 2px 0;padding:1px 6px;border-radius:4px;background:rgba(15,52,96,0.8);border:1px solid rgba(100,181,246,0.4);font-family:Courier New,monospace;font-size:0.9em;">' +
+          esc(d.title) + ' (' + esc(d.field) + '): ' + esc(d.oldVal) + ' &rarr; <strong>' + esc(d.newVal) + '</strong></span>';
+      }).join('');
+      var more = unread.length > 4 ? ' <span style="color:#9eb0c8;">+' + (unread.length - 4) + ' more</span>' : '';
+      parts.push('<strong>Macro update' + (unread.length > 1 ? 's' : '') + ' (' + unread.length + '):</strong> ' + chips + more);
+    }
+
+    banner.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">' +
+      '<div style="flex:1;min-width:240px;">' + parts.join('<br>') + '</div>' +
+      '<div style="display:flex;gap:8px;align-items:center;">' +
+        '<a href="macro.html" target="_blank" style="color:#64b5f6;font-weight:bold;white-space:nowrap;">Open Macro Dashboard &rarr;</a>' +
+        '<button type="button" id="port-macro-dismiss" style="cursor:pointer;background:transparent;color:#ccc;border:1px solid rgba(255,255,255,0.25);border-radius:4px;padding:2px 8px;font-size:0.85em;">Dismiss</button>' +
+      '</div></div>';
+    banner.style.display = 'block';
+
+    var dismissBtn = document.getElementById('port-macro-dismiss');
+    if (dismissBtn) {
+      dismissBtn.onclick = function () {
+        if (log.length && log[0].time) {
+          try { localStorage.setItem(SEEN_KEY, String(log[0].time)); } catch (e) {}
+        }
+        renderMacroAlertOnPortfolio();
+      };
+    }
+  }
+
+  window.addEventListener('storage', function (ev) {
+    if (ev.key === LOG_KEY || ev.key === STATE_KEY || ev.key === SEEN_KEY) {
+      renderMacroAlertOnPortfolio();
+    }
+  });
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderMacroAlertOnPortfolio);
+  } else {
+    renderMacroAlertOnPortfolio();
+  }
+})();
 
 syncVersion();
 </script>
