@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.39">
+    <meta name="version" content="5.7.40">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -3611,9 +3611,9 @@ document.getElementById('perf-stats').innerHTML = `
 
     
 var lastFullPerfContext = { perfData: perfData, unrealizedLedger: unrealizedLedger, realizedRows: realizedRows, startDate: startDate, endDate: endDate, unrealized: unrealized };
-const rowsForChart = perfChartGranularity === 'monthly'
-  ? computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealized)
-  : computeAnnualPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealized);
+  const rowsForChart = perfChartGranularity === 'monthly'
+    ? computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealized, latestEquity)
+    : computeAnnualPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealized, latestEquity);
 lastAnnualRows = rowsForChart;
 renderPerfAnnualChart(rowsForChart);
     
@@ -3727,7 +3727,41 @@ function computePeriodUnrealizedDeltaMap_(periodLen, acctFilter, startDate, endD
   return deltaMap;
 }
 
-function computeAnnualPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealizedTotal) {
+function computePeriodMarketValueMap_(periodLen, acctFilter, startDate, endDate, periods, latestValue) {
+  var histRows = (allHistory || []).filter(function(r) {
+    if (!perfSourceMatches_(r)) return false;
+    var acct = String(r.account || '').trim();
+    if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
+    return r.totalValue !== undefined && r.totalValue !== null && r.totalValue !== '';
+  });
+  var mvByDate = {};
+  histRows.forEach(function(r) {
+    var d = fmtDate(r.date);
+    if (!d) return;
+    if (startDate && d < startDate) return;
+    if (endDate && d > endDate) return;
+    var v = parseFloat(r.holdingsMV);
+    if (!isFinite(v)) v = parseFloat(r.totalValue) || 0;
+    mvByDate[d] = (mvByDate[d] || 0) + v;
+  });
+  var lastDateByPeriod = {};
+  Object.keys(mvByDate).sort().forEach(function(d) {
+    var p = d.slice(0, periodLen);
+    if (!lastDateByPeriod[p] || d > lastDateByPeriod[p]) lastDateByPeriod[p] = d;
+  });
+  var out = {};
+  var sorted = (periods || []).slice().sort();
+  sorted.forEach(function(p) {
+    var d = lastDateByPeriod[p];
+    if (d && isFinite(mvByDate[d])) out[p] = mvByDate[d];
+  });
+  if (sorted.length && isFinite(latestValue) && latestValue > 0) {
+    out[sorted[sorted.length - 1]] = latestValue;
+  }
+  return out;
+}
+
+function computeAnnualPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealizedTotal, liveMarketValue) {
   const acctFilter = String(perfAccount || 'ALL').trim();
   const yearMap = {}; // year -> { realized, dividends, fees, unrealized }
 
@@ -3816,21 +3850,23 @@ function ensureYear(y) {
     ensureYear(latestYear).unrealized = num(unrealizedTotal, 0);
   }
 
+  const periodMvMap = computePeriodMarketValueMap_(4, acctFilter, startDate, endDate, allYears, liveMarketValue);
   const sortedYears = Object.keys(yearMap).sort();
   return sortedYears.map(function(y) {
     const row = yearMap[y];
     return {
       year: y,
       dividends: Math.round(row.dividends),
-    interest: Math.round(row.interest),
-    realized: Math.round(row.realized),
-    unrealized: Math.round(row.unrealized),
-    fees: Math.round(row.fees)
+      interest: Math.round(row.interest),
+      realized: Math.round(row.realized),
+      unrealized: Math.round(row.unrealized),
+      fees: Math.round(row.fees),
+      marketValue: periodMvMap[y] !== undefined ? Math.round(periodMvMap[y]) : null
     };
   });
 }
 
-function computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealizedTotal) {
+function computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realizedRows, startDate, endDate, unrealizedTotal, liveMarketValue) {
   const acctFilter = String(perfAccount || 'ALL').trim();
   const monthMap = {};
 
@@ -3910,9 +3946,18 @@ function computeMonthlyPerformanceBreakdown(perfData, unrealizedLedger, realized
     ensureMonth(latestMonth).unrealized = num(unrealizedTotal, 0);
   }
 
+  const periodMvMapM = computePeriodMarketValueMap_(7, acctFilter, startDate, endDate, allMonths, liveMarketValue);
   return Object.keys(monthMap).sort().map(function(m) {
     const row = monthMap[m];
-    return { year: m, dividends: round2(row.dividends), interest: round2(row.interest), realized: round2(row.realized), unrealized: round2(row.unrealized), fees: round2(row.fees) };
+    return {
+      year: m,
+      dividends: round2(row.dividends),
+      interest: round2(row.interest),
+      realized: round2(row.realized),
+      unrealized: round2(row.unrealized),
+      fees: round2(row.fees),
+      marketValue: periodMvMapM[m] !== undefined ? round2(periodMvMapM[m]) : null
+    };
   });
 }
     
@@ -3963,10 +4008,11 @@ const granRadioHtml = granOptions.map(function(o) {
       interest: (r.interest || 0) * dispRate,
       realized: (r.realized || 0) * dispRate,
       unrealized: (r.unrealized || 0) * dispRate,
-      fees: (r.fees || 0) * dispRate
+      fees: (r.fees || 0) * dispRate,
+      marketValue: (r.marketValue !== null && r.marketValue !== undefined && isFinite(r.marketValue)) ? r.marketValue * dispRate : null
     };
     if (perfChartComponent === 'ALL') return scaled;
-    const out = { year: r.year, dividends: 0, interest: 0, realized: 0, unrealized: 0, fees: 0 };
+    const out = { year: r.year, dividends: 0, interest: 0, realized: 0, unrealized: 0, fees: 0, marketValue: scaled.marketValue };
     out[perfChartComponent] = scaled[perfChartComponent];
     return out;
   });
@@ -4104,6 +4150,39 @@ for (let v = -stepSize; v >= niceMin && iterGuard2b < 1000; v -= stepSize, iterG
     svg += `<text x="${cx}" y="${margin.top + innerH + 22}" text-anchor="middle" font-size="${labelFontSize}" fill="#e8eaf6">${esc(r.year)}</text>`;
   });
 
+  // Overlay Market Value line (year-end / month-end, latest anchored to current MV)
+  const mvPoints = filteredRows.map(function(r, i) {
+    return (r.marketValue !== null && r.marketValue !== undefined && isFinite(r.marketValue) && r.marketValue > 0)
+      ? { idx: i, val: r.marketValue, label: r.year }
+      : null;
+  }).filter(Boolean);
+  if (mvPoints.length >= 1) {
+    const mvMax = Math.max.apply(null, mvPoints.map(function(p) { return p.val; }));
+    const mvMin = Math.min.apply(null, mvPoints.map(function(p) { return p.val; }));
+    const mvPad = (mvMax - mvMin) * 0.18 || (mvMax * 0.15) || 1;
+    const mvLo = Math.max(0, mvMin - mvPad);
+    const mvHi = mvMax + mvPad;
+    const mvY = function(v) {
+      return margin.top + innerH - ((v - mvLo) / (mvHi - mvLo)) * innerH;
+    };
+    const mvPoly = mvPoints.map(function(p) {
+      const cx = scrollMarginLeft + bandW * p.idx + bandW / 2;
+      return cx.toFixed(1) + ',' + mvY(p.val).toFixed(1);
+    }).join(' ');
+    if (mvPoints.length >= 2) {
+      svg += `<polyline fill="none" stroke="#ffd54f" stroke-width="2.5" points="${mvPoly}"/>`;
+    }
+    mvPoints.forEach(function(p) {
+      const cx = scrollMarginLeft + bandW * p.idx + bandW / 2;
+      const cy = mvY(p.val);
+      const compact = Math.abs(p.val) >= 1e6 ? (p.val / 1e6).toFixed(2) + 'M'
+        : Math.abs(p.val) >= 1e3 ? Math.round(p.val / 1e3) + 'k'
+        : Math.round(p.val);
+      svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4" fill="#ffd54f" stroke="#111" stroke-width="1"><title>${esc(p.label)} Market Value: ${fmt(p.val, 0)}</title></circle>`;
+      svg += `<text x="${cx.toFixed(1)}" y="${(cy - 8).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="bold" fill="#ffd54f">${compact}</text>`;
+    });
+  }
+
   svg += `</svg>`;
 
   const legendHtml = Object.keys(colors).map(function(k) {
@@ -4112,7 +4191,10 @@ for (let v = -stepSize; v >= niceMin && iterGuard2b < 1000; v -= stepSize, iterG
       <span style="display:inline-block; width:12px; height:12px; background:${colors[k]}; border-radius:2px;"></span>
       <span style="font-size:12px; color:#ccc;">${label}</span>
     </span>`;
-  }).join('');
+  }).join('') + `<span style="display:inline-flex; align-items:center; gap:6px; margin-right:16px;">
+      <span style="display:inline-block; width:12px; height:3px; background:#ffd54f; border-radius:2px;"></span>
+      <span style="font-size:12px; color:#ffd54f;">Market Value (End / Now)</span>
+    </span>`;
 
 const chartTitle = perfChartGranularity === 'monthly' ? 'Monthly Performance Composition' : 'Annual Performance Composition';
     
@@ -9446,11 +9528,12 @@ async function wsCommitUpload(){
   }finally{wsBusy(false);}
 }
 function wsBroker(row){
+  var acct=String(row&&row.account||'').trim().toUpperCase();
+  if(acct==='HQCC9LQ03CAD'||acct==='WZ17NF509CAD'||acct==='57180754')return 'WEALTHSIMPLE';
   var broker=String(row&&row.broker||row&&row.source||'').trim().toUpperCase();
   if(broker==='WEALTHSIMPLE')return broker;
-  var acct=String(row&&row.account||'').trim();
   // Identify all records for an account once any imported row identifies its broker.
-  var known=[].concat(allTrades||[],allTransfers||[]).some(function(r){return String(r.account||'').trim()===acct && String(r.broker||r.source||'').toUpperCase()==='WEALTHSIMPLE';});
+  var known=[].concat(allTrades||[],allTransfers||[]).some(function(r){return String(r.account||'').trim().toUpperCase()===acct && String(r.broker||r.source||'').toUpperCase()==='WEALTHSIMPLE';});
   if(known)return 'WEALTHSIMPLE';
   if(broker==='HSBC'||/^\d{3}-\d{3}-\d{3}-\d{3}$/.test(acct))return 'HSBC';
   return broker||'IBKR';
