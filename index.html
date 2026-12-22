@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.28">
+    <meta name="version" content="5.7.29">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -7314,35 +7314,42 @@ function enhancePortfolioTables_(root, source) {
   var index = buildPortfolioDividendIndex(scopedRows);
   root.querySelectorAll('table.portfolio-table').forEach(function(table) {
     var head = table.tHead && table.tHead.rows[0];
-    if (!head || head.cells.length !== 14 ||
+    var baseCols = head ? head.cells.length : 0;
+    if (!head || (baseCols !== 14 && baseCols !== 15) ||
         head.cells[0].textContent.trim() !== 'Symbol' ||
         table.dataset.portEnhanced) return;
     table.dataset.portEnhanced = 'true';
+    var navOffset = baseCols === 15 ? 1 : 0;
     var fifo = source === 'IBKR' ? 'ibkrFifo' : 'hsbcAcb';
     var acb = source === 'IBKR' ? 'ibkrAcb' : 'hsbcLanding';
-    head.cells[7].innerHTML = portfolioBasisHeading(
+    head.cells[7 + navOffset].innerHTML = portfolioBasisHeading(
       fifo, source === 'IBKR' ? 'Avg (FIFO)' : 'ACB'
     );
-    head.cells[10].innerHTML = portfolioBasisHeading(
+    head.cells[10 + navOffset].innerHTML = portfolioBasisHeading(
       acb,
       source === 'IBKR' ? 'Avg (ACB)' : 'ACB@L',
       source === 'IBKR' ? '' : 'ACB since landing'
     );
     var account = source === 'HSBC' ? '__HSBC_VISIBLE__'
       : accountKey(table.dataset.portAccount);
-    var detailMap = {8: fifo, 9: fifo, 11: acb, 12: acb};
+    var detailMap = {};
+    detailMap[8 + navOffset] = fifo;
+    detailMap[9 + navOffset] = fifo;
+    detailMap[11 + navOffset] = acb;
+    detailMap[12 + navOffset] = acb;
     var tableSymbols = [];
     Array.from(table.rows).forEach(function(row) {
       var isHeader = row === head;
       var isHolding = !isHeader && !row.classList.contains('total-row') &&
-        row.cells.length === 14;
+        row.cells.length === baseCols;
       if (isHolding) tableSymbols.push(row.cells[0].textContent.trim());
     });
     Array.from(table.rows).forEach(function(row) {
       var isHeader = row === head;
       var isTotal = row.classList.contains('total-row');
+      var isMainTotal = isTotal && !/Unused Cash|Account Total incl\. Cash/i.test(row.cells[0] ? row.cells[0].textContent : '');
       var isHolding = !isHeader && !isTotal &&
-        row.cells.length === 14;
+        row.cells.length === baseCols;
       var symbol = isHolding ? row.cells[0].textContent.trim() : '';
       var logicalColumn = 0;
       Array.from(row.cells).forEach(function(cell) {
@@ -7367,7 +7374,7 @@ function enhancePortfolioTables_(root, source) {
       row.insertAdjacentHTML('beforeend', isHeader
         ? portfolioDividendHeadings()
         : isHolding ? portfolioDividendCells(index, account, symbol)
-        : isTotal ? portfolioDividendTotalCells(index, account, tableSymbols)
+        : isMainTotal ? portfolioDividendTotalCells(index, account, tableSymbols)
         : '<td></td><td></td><td></td>');
     });
     table.querySelectorAll('.port-dividend').forEach(function(cell) {
@@ -9433,6 +9440,9 @@ function portRenderCombinedStocks(){
  '<th>'+portfolioBasisHeading('ibkrFifo','Avg (FIFO)')+'</th><th data-port-basis-detail="ibkrFifo">Basis</th><th data-port-basis-detail="ibkrFifo">G/L</th>'+
  '<th>'+portfolioBasisHeading('ibkrAcb','Avg (ACB)')+'</th><th data-port-basis-detail="ibkrAcb">Total ACB</th><th data-port-basis-detail="ibkrAcb">G/L</th><th>CCY</th>'+portfolioDividendHeadings()+'</tr></thead><tbody>';
  var totals={};
+ var divYears=getPortfolioDividendYears();
+ var combinedDivTotals=Object.create(null);
+ divYears.forEach(function(y){combinedDivTotals[y]=Object.create(null);});
  function number(x,n){return Number.isFinite(x)?wsNum(x,n==null?2:n):'—';}
  function td(x,cls,attr){return '<td class="text-right '+(cls||'')+'" '+(attr||'')+'>'+x+'</td>';}
  groups.forEach(function(g){
@@ -9443,6 +9453,13 @@ function portRenderCombinedStocks(){
   var accounts=new Set(g.members.map(function(p){return String(p.account);}));
   var dividendRows=snapshot.dividends.filter(function(d){return accounts.has(String(d.account))&&String(d.symbol||'').trim().toUpperCase()===String(g.symbol).trim().toUpperCase();}).map(function(d){return Object.assign({},d,{account:'__MERGED__'});});
   var index=buildPortfolioDividendIndex(dividendRows);
+  var divRec=index[portfolioDividendKey('__MERGED__',g.symbol)]||{};
+  divYears.forEach(function(y){
+   var amts=divRec[y]||{};
+   Object.keys(amts).forEach(function(ccy){
+    combinedDivTotals[y][ccy]=(combinedDivTotals[y][ccy]||0)+amts[ccy];
+   });
+  });
   var label=portMergeStocks?Array.from(new Set(g.members.map(function(p){return brokerByAccount[p.account]||'IB';}))).join(' + '):String(g.members[0].account||'');
   var breakdown='<details><summary>'+esc(label)+'</summary>'+
   '<table><thead><tr><th>Account</th><th>Qty</th><th>FIFO basis</th><th>Recorded ACB</th></tr></thead><tbody>'+g.members.map(function(p){return '<tr><td>'+esc((brokerByAccount[p.account]||'IB')+' · '+p.account)+'</td><td>'+number(Number(p.qty),4)+'</td><td>'+number((p.fifoLots||[]).reduce(function(s,l){return s+Number(l.c);},0))+'</td><td>'+number(Number(p.acbTotalCost))+'</td></tr>';}).join('')+'</tbody></table></details>';
@@ -9452,6 +9469,20 @@ function portRenderCombinedStocks(){
   td(g.gap?'—':number(g.qty?g.acb/g.qty:NaN,3))+td(g.gap?'—':number(g.acb),'','data-port-basis-detail="ibkrAcb"')+td(g.gap?'—':number(mv-g.acb),known?(mv-g.acb>=0?'pos-gain':'pos-loss'):'','data-port-basis-detail="ibkrAcb"')+'<td class="port-currency-label">'+esc(g.currency)+'</td>'+portfolioDividendCells(index,'__MERGED__',g.symbol)+'</tr>';
   var t=totals[g.currency]||(totals[g.currency]={mv:0,complete:true});if(known)t.mv+=mv;else t.complete=false;
  });
+ if(groups.length){
+  var combinedDivTotalCells=divYears.map(function(y){
+   var amts=combinedDivTotals[y]||{};
+   var ccys=Object.keys(amts).sort();
+   var text=ccys.length?ccys.map(function(c){return amts[c].toLocaleString('en-CA',{minimumFractionDigits:2,maximumFractionDigits:2});}).join('<br>'):'&mdash;';
+   var detail=ccys.map(function(c){return c+' '+amts[c].toLocaleString('en-CA',{minimumFractionDigits:2,maximumFractionDigits:2});}).join(' | ');
+   return '<td class="text-right port-dividend" style="font-weight:bold;" data-div-currency-detail="'+esc(detail)+'" title="'+esc(detail)+'">'+text+'</td>';
+  }).join('');
+  var preDivCells='<td colspan="'+(portfolioNavVisible?9:8)+'">Total Dividends (Shown Holdings)</td>'+
+   '<td></td><td data-port-basis-detail="ibkrFifo"></td><td data-port-basis-detail="ibkrFifo"></td>'+
+   '<td></td><td data-port-basis-detail="ibkrAcb"></td><td data-port-basis-detail="ibkrAcb"></td>'+
+   '<td></td>';
+  html+='<tr class="total-row" style="background:#16202a;font-weight:bold;border-top:2px solid #444;">'+preDivCells+combinedDivTotalCells+'</tr>';
+ }
  html+='</tbody></table></div>';
  if(!groups.length)html+='<p>No stock holdings match this selection.</p>';
  html+='<p style="margin-top:10px;font-size:.82em;">'+Object.keys(totals).sort().map(function(c){var t=totals[c];return esc(c)+' stock market value: '+number(t.mv)+(t.complete?'':' (partial — some quotes unavailable)');}).join(' | ')+'</p>';
