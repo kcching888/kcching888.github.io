@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.36">
+    <meta name="version" content="5.7.37">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -1258,7 +1258,8 @@ function renderLatestUploadIndicator() {
     if (perfAccount !== 'ALL' && validAccounts.indexOf(perfAccount) < 0) {
       perfAccount = 'ALL';
     }
-    if (typeof renderPerformance === 'function') renderPerformance();
+    if (typeof renderPerformanceControls === 'function') renderPerformanceControls();
+    if (typeof renderPerfStats === 'function') renderPerfStats();
   }
 
   function getPerformanceFilteredData() {
