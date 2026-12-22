@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.37">
+    <meta name="version" content="5.7.38">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -497,6 +497,11 @@
       <label style="font-size:0.85em; color:#aaa; margin-left:6px;">View:</label>
       <select id="perf-subfilter" onchange="setSubPortfolioFilter(this.value)" style="background:#0f3460; color:#e0e0e0; border:1px solid #1a4a8a; border-radius:4px; padding:5px 8px;">
         <option value="ALL">All Holdings</option>
+      </select>
+      <label style="font-size:0.85em; color:#aaa; margin-left:6px;">Basis:</label>
+      <select id="perf-basis-mode" onchange="setPerfBasisMode(this.value)" style="background:#0f3460; color:#e0e0e0; border:1px solid #1a4a8a; border-radius:4px; padding:5px 8px;">
+        <option value="DAY1">Since Day 1</option>
+        <option value="LANDING">Since Landing (2021-12-05)</option>
       </select>
       <button class="btn btn-primary" onclick="openSubPortfolioManager()" style="padding:5px 10px; font-size:0.8em;">Manage Sub-Portfolios</button>
     </div>
@@ -1238,6 +1243,26 @@ function renderLatestUploadIndicator() {
     }
 
   var perfSource = 'ALL';
+  var perfBasisMode = 'DAY1';
+  var HSBC_LANDING_DATE = '2021-12-05';
+
+  function perfBasisAllowsRow_(row) {
+    if (perfBasisMode !== 'LANDING') return true;
+    var broker = typeof wsBroker === 'function'
+      ? String(wsBroker(row) || 'IBKR').toUpperCase()
+      : String((row && (row.broker || row.source)) || 'IBKR').toUpperCase();
+    if (broker !== 'HSBC') return true;
+    var d = fmtDate(row && row.date);
+    return !d || d >= HSBC_LANDING_DATE;
+  }
+
+  function setPerfBasisMode(value) {
+    perfBasisMode = String(value || '').toUpperCase() === 'LANDING' ? 'LANDING' : 'DAY1';
+    var sel = document.getElementById('perf-basis-mode');
+    if (sel) sel.value = perfBasisMode;
+    if (typeof renderPerformanceControls === 'function') renderPerformanceControls();
+    if (typeof renderPerfStats === 'function') renderPerfStats();
+  }
 
   function perfSourceMatches_(row) {
     var src = String(perfSource || 'ALL').toUpperCase();
@@ -1277,6 +1302,7 @@ function renderLatestUploadIndicator() {
     const symbol = String(row.symbol || '').trim().toUpperCase();
 
     if (!perfSourceMatches_(row)) return false;
+    if (!perfBasisAllowsRow_(row)) return false;
     if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
     if (useDateFilter) {
       if (range.from && date < range.from) return false;
@@ -3185,6 +3211,7 @@ const spSymbolsForUnrealized = (subPortfolioFilter !== 'ALL' && subPortfolios[su
   : null;
 const fullTradesForUnrealized = (allTrades || []).filter(function(t){
   if (!perfSourceMatches_(t)) return false;
+  if (!perfBasisAllowsRow_(t)) return false;
   if (acctFilterForUnrealized !== 'ALL' && String(t.account || '').trim() !== acctFilterForUnrealized) return false;
   if (spSymbolsForUnrealized && spSymbolsForUnrealized.indexOf(String(t.symbol||'').trim().toUpperCase()) < 0) return false;
   return true;
@@ -3363,6 +3390,7 @@ var acbPositions = {};
 var acbSortedTrades = [...allTrades]
   .filter(function(t) {
     if (!perfSourceMatches_(t)) return false;
+    if (!perfBasisAllowsRow_(t)) return false;
     if (acctFilterForACB !== 'ALL' && String(t.account||'').trim() !== acctFilterForACB) return false;
     if (spSymbolsForACB && spSymbolsForACB.indexOf(String(t.symbol||'').trim().toUpperCase()) < 0) return false;
     return true;
@@ -3578,6 +3606,7 @@ function computePeriodUnrealizedDeltaMap_(periodLen, acctFilter, startDate, endD
 
   // Sort all trades up to endDate chronologically for ONLY the accounts present in DailyHistory
   var sortedTrades = (allTrades || []).filter(function(t) {
+    if (!perfBasisAllowsRow_(t)) return false;
     var acct = String(t.account || '').trim();
     if (acctFilter !== 'ALL' && acct !== acctFilter) return false;
     if (!historyAccounts[acct]) return false;
