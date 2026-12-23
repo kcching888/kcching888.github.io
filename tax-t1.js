@@ -790,7 +790,8 @@ function apply30000Prefill(d) {
   if (!info) return false;
   const cur = d.lines['30000'] || emptyLine();
   const isAuto = typeof cur.source === 'string' && cur.source.indexOf('Auto-prefill (CRA 30000') === 0;
-  const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '';
+  const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '' ||
+    (Number(cur.amount) === 0 && cur.status === 'UNANSWERED');
   if (!isBlank && !isAuto) return false;
   if (cur.status === 'CONFIRMED' || cur.status === 'NA') return false;
   const target = info.amount;
@@ -835,7 +836,8 @@ function apply31260Prefill(d) {
   if (!maxAmt) return false;
   const cur = d.lines['31260'] || emptyLine();
   const isAuto = typeof cur.source === 'string' && cur.source.indexOf('Auto-prefill (CRA 31260)') === 0;
-  const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '';
+  const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '' ||
+    (Number(cur.amount) === 0 && cur.status === 'UNANSWERED');
   if (!isBlank && !isAuto) return false;
   if (cur.status === 'CONFIRMED' || cur.status === 'NA') return false;
   const emp10100 = Number(d.lines['10100']?.amount) || 0;
@@ -884,9 +886,13 @@ async function loadTaxParameters(refresh) {
   try {
     const res = await request(refresh ? 'refreshTaxParameters' : 'getTaxParameters');
     taxParams = res.params;
-    apply31260Prefill(draft);
-    apply30000Prefill(draft);
+    const p31260 = apply31260Prefill(draft);
+    const p30000 = apply30000Prefill(draft);
+    const prefilledList = [];
+    if (p30000) prefilledList.push('30000');
+    if (p31260) prefilledList.push('31260');
     message = 'Tax parameters ' + res.params.year + ' loaded (' + res.params.status + ').' +
+      (prefilledList.length ? ' Prefilled line(s): ' + prefilledList.join(', ') + '.' : '') +
       (res.changes && res.changes.length ? ' ' + res.changes.length + ' value(s) changed in the Tax_Parameters sheet; review them and set Status to APPROVED.' : '') +
       (res.warnings && res.warnings.length ? ' Warnings: ' + res.warnings.join(' | ') : '');
   } catch (err) {
