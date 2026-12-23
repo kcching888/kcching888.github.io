@@ -752,17 +752,41 @@ function foreign25Summary(d){
 }
 function planForeign25(d,provincialOnly=false){const r=foreign25Summary(d);if(r.blockers.length)throw Error(r.blockers.join('; '));const next=JSON.parse(JSON.stringify(d));next.foreignTax=next.foreignTax||freshForeign25();if(provincialOnly)next.foreignTax.provincial={amount:r.alberta,basis:foreign25Basis(d)};else{for(const [c,amount] of Object.entries({'40500':r.federal,'23200':r.total23200}))next.lines[c]={...emptyLine(),...(next.lines[c]||{}),amount,status:'ENTERED',source:'Reviewed T2209 / foreign-tax deduction worksheet (complete line)',basisHash:'',componentHash:''};const basis=foreign25Basis(next);next.lines['40500'].basisHash=basis;next.lines['23200'].basisHash=basis;}validateDraft(next);return next;}
 
+const federalPrefillByYear = {};
+const _federalPrefillInFlight = {};
+let _federalPrefillLoading = false;
+let _federalPrefillError = '';
+
+function getFederalForYear_(year) {
+  const y = Number(year);
+  if (taxParams && Number(taxParams.year) === y && taxParams.federal) {
+    return taxParams.federal;
+  }
+  return federalPrefillByYear[y] || null;
+}
+
 function get31260MaxForYear(year) {
-  if (taxParams && Number(taxParams.year) === Number(year) &&
-      taxParams.federal && Number(taxParams.federal.employmentAmount) > 0) {
-    return Number(taxParams.federal.employmentAmount);
+  const fed = getFederalForYear_(year);
+  if (fed && Number(fed.employmentAmount) > 0) {
+    return Number(fed.employmentAmount);
   }
   return null;
 }
 
+function compute31260TargetForDraft_(d) {
+  if (!d || !d.lines) return null;
+  const maxAmt = get31260MaxForYear(d.year);
+  if (!maxAmt) return null;
+  const emp10100 = Number(d.lines['10100']?.amount) || 0;
+  const emp10400 = Number(d.lines['10400']?.amount) || 0;
+  const empIncome = emp10100 + emp10400;
+  const amount = Math.round((empIncome > 0 ? Math.min(maxAmt, empIncome) : maxAmt) * 100) / 100;
+  return { amount, maxAmt, empIncome };
+}
+
 function get30000BpaForYear(year, netIncome) {
-  if (!taxParams || Number(taxParams.year) !== Number(year) || !taxParams.federal) return null;
-  const fed = taxParams.federal;
+  const fed = getFederalForYear_(year);
+  if (!fed) return null;
   const bpaMax = Number(fed.bpa);
   const bpaMin = Number(fed.bpaMin);
   const phaseStart = Number(fed.bpaPhaseStart);
@@ -783,17 +807,19 @@ function get30000BpaForYear(year, netIncome) {
   return { amount: Math.round(amount * 100) / 100, bpaMax, bpaMin };
 }
 
-function apply30000Prefill(d) {
+function apply30000Prefill(d, forceOverwrite = false) {
   if (!d || !d.lines) return false;
   const net23600 = Number(d.lines['23600']?.amount);
   const info = get30000BpaForYear(d.year, isFinite(net23600) ? net23600 : 0);
   if (!info) return false;
   const cur = d.lines['30000'] || emptyLine();
-  const isAuto = typeof cur.source === 'string' && cur.source.indexOf('Auto-prefill (CRA 30000') === 0;
-  const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '' ||
-    (Number(cur.amount) === 0 && cur.status === 'UNANSWERED');
-  if (!isBlank && !isAuto) return false;
-  if (cur.status === 'CONFIRMED' || cur.status === 'NA') return false;
+  if (!forceOverwrite) {
+    const isAuto = typeof cur.source === 'string' && cur.source.indexOf('Auto-prefill (CRA 30000') === 0;
+    const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '' ||
+      (Number(cur.amount) === 0 && cur.status === 'UNANSWERED');
+    if (!isBlank && !isAuto) return false;
+    if (cur.status === 'CONFIRMED' || cur.status === 'NA') return false;
+  }
   const target = info.amount;
   const nextSource = 'Auto-prefill (CRA 30000 ' + d.year + ' BPA)';
   if (cur.amount === target && cur.source === nextSource && cur.status === 'ENTERED') return false;
@@ -802,6 +828,8 @@ function apply30000Prefill(d) {
     ...cur,
     amount: target,
     status: 'ENTERED',
+    basisHash: '',
+    componentHash: '',
     source: nextSource,
     note: isFinite(net23600) && net23600 > 0
       ? 'Phase-out applied using line 23600 ($' + net23600.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '); range $' + info.bpaMin.toLocaleString('en-CA') + '–$' + info.bpaMax.toLocaleString('en-CA') + '.'
@@ -810,40 +838,96 @@ function apply30000Prefill(d) {
   return true;
 }
 
+async function ensureFederalPrefillForYear(year, forceRefresh = false) {
+  const y = Number(year);
+  if (!Number.isInteger(y) || y < 2021 || y > 2200) return null;
+  if (!forceRefresh && get31260MaxForYear(y) && get30000BpaForYear(y, 0)) {
+    return getFederalForYear_(y);
+  }
+  const url = typeof backendUrl === 'function' ? backendUrl() : '';
+  if (!url) {
+    _federalPrefillError = 'Apps Script Web App URL is not configured yet.';
+    return null;
+  }
+  const inflightKey = y + ':' + (forceRefresh ? '1' : '0');
+  if (_federalPrefillInFlight[inflightKey]) return _federalPrefillInFlight[inflightKey];
+  if (!forceRefresh && !forceRefresh && _federalPrefillError && _federalPrefillInFlight['failed:' + y]) return null;
+  _federalPrefillLoading = true;
+  _federalPrefillError = '';
+  const p = (async () => {
+    try {
+      const sep = url.includes('?') ? '&' : '?';
+      const resp = await fetch(url + sep + 'action=getFederalPrefillParams&year=' + encodeURIComponent(y) + (forceRefresh ? '&refresh=1' : ''));
+      const data = await resp.json();
+      if (!resp.ok || !data || !data.success) {
+        throw Error((data && data.error) || 'Could not load CRA federal parameters for ' + y + '.');
+      }
+      if (data.byYear && typeof data.byYear === 'object') {
+        for (const [yk, yv] of Object.entries(data.byYear)) {
+          if (yv && typeof yv === 'object') federalPrefillByYear[Number(yk)] = yv;
+        }
+      }
+      if (data.federal && typeof data.federal === 'object') {
+        federalPrefillByYear[y] = data.federal;
+      }
+      delete _federalPrefillInFlight['failed:' + y];
+      _federalPrefillLoading = false;
+      const c1 = apply30000Prefill(draft, false);
+      const c2 = apply31260Prefill(draft, false);
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const editingInput = activeEl && host && host.contains(activeEl) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName);
+      if ((c1 || c2 || draft.step === 3 || forceRefresh) && !editingInput) {
+        render();
+      }
+      return getFederalForYear_(y);
+    } catch (err) {
+      _federalPrefillLoading = false;
+      _federalPrefillError = err?.message || String(err);
+      _federalPrefillInFlight['failed:' + y] = true;
+      if (draft.step === 3 || forceRefresh) render();
+      return null;
+    } finally {
+      delete _federalPrefillInFlight[inflightKey];
+    }
+  })();
+  _federalPrefillInFlight[inflightKey] = p;
+  return p;
+}
+
 const _autoParamFetchTried = {};
 async function ensureTaxParamsForYear(year) {
   if (!year) return;
+  ensureFederalPrefillForYear(year, false);
   if (taxParams && Number(taxParams.year) === Number(year)) return;
-  // Wait until write token is entered before marking this year as attempted.
+  // Full 26-key tax parameters (including Alberta / EI) use authenticated route when token is available.
   if (!token || _autoParamFetchTried[year] || busy) return;
   _autoParamFetchTried[year] = true;
   try {
     const res = await request('getTaxParameters');
     if (res && res.params && Number(res.params.year) === Number(year)) {
       taxParams = res.params;
-      const c1 = apply31260Prefill(draft);
-      const c2 = apply30000Prefill(draft);
+      if (res.params.federal) federalPrefillByYear[Number(year)] = { ...res.params.federal, status: res.params.status, updatedAt: res.params.updatedAt };
+      const c1 = apply31260Prefill(draft, false);
+      const c2 = apply30000Prefill(draft, false);
       if (c1 || c2) render();
     }
   } catch (e) {
-    // Allow retry if user clicks "Load tax parameters" manually.
+    // Silent background check; federal prefill already runs via getFederalPrefillParams.
   }
 }
 
-function apply31260Prefill(d) {
-  if (!d || !d.lines) return false;
-  const maxAmt = get31260MaxForYear(d.year);
-  if (!maxAmt) return false;
+function apply31260Prefill(d, forceOverwrite = false) {
+  const calc = compute31260TargetForDraft_(d);
+  if (!calc) return false;
+  const { amount: target, maxAmt, empIncome } = calc;
   const cur = d.lines['31260'] || emptyLine();
-  const isAuto = typeof cur.source === 'string' && cur.source.indexOf('Auto-prefill (CRA 31260)') === 0;
-  const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '' ||
-    (Number(cur.amount) === 0 && cur.status === 'UNANSWERED');
-  if (!isBlank && !isAuto) return false;
-  if (cur.status === 'CONFIRMED' || cur.status === 'NA') return false;
-  const emp10100 = Number(d.lines['10100']?.amount) || 0;
-  const emp10400 = Number(d.lines['10400']?.amount) || 0;
-  const empIncome = emp10100 + emp10400;
-  const target = Math.round((empIncome > 0 ? Math.min(maxAmt, empIncome) : maxAmt) * 100) / 100;
+  if (!forceOverwrite) {
+    const isAuto = typeof cur.source === 'string' && cur.source.indexOf('Auto-prefill (CRA 31260') === 0;
+    const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '' ||
+      (Number(cur.amount) === 0 && cur.status === 'UNANSWERED');
+    if (!isBlank && !isAuto) return false;
+    if (cur.status === 'CONFIRMED' || cur.status === 'NA') return false;
+  }
   const nextSource = 'Auto-prefill (CRA 31260 ' + d.year + ' max $' + maxAmt.toLocaleString('en-CA') + ')';
   if (cur.amount === target && cur.source === nextSource && cur.status === 'ENTERED') return false;
   d.lines['31260'] = {
@@ -851,6 +935,8 @@ function apply31260Prefill(d) {
     ...cur,
     amount: target,
     status: 'ENTERED',
+    basisHash: '',
+    componentHash: '',
     source: nextSource,
     note: empIncome > 0
       ? 'Lesser of ' + d.year + ' max ($' + maxAmt.toLocaleString('en-CA') + ') and lines 10100+10400 ($' + empIncome.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ').'
@@ -893,18 +979,39 @@ async function loadTaxParameters(refresh) {
   message = refresh ? 'Refreshing tax parameters from CRA / Alberta…' : 'Loading tax parameters…';
   render();
   try {
-    const res = await request(refresh ? 'refreshTaxParameters' : 'getTaxParameters');
-    taxParams = res.params;
-    const p31260 = apply31260Prefill(draft);
-    const p30000 = apply30000Prefill(draft);
-    if (p30000 || p31260) touch();
-    const notes = [];
-    notes.push(p30000 ? '30000=' + draft.lines['30000'].amount : explainPrefillSkip_('30000', draft));
-    notes.push(p31260 ? '31260=' + draft.lines['31260'].amount : explainPrefillSkip_('31260', draft));
-    message = 'Tax parameters ' + res.params.year + ' loaded (' + res.params.status + '). [' + notes.join(' | ') + ']' +
-      (res.changes && res.changes.length ? ' ' + res.changes.length + ' value(s) changed in the Tax_Parameters sheet; review them and set Status to APPROVED.' : '') +
-      (res.warnings && res.warnings.length ? ' Warnings: ' + res.warnings.join(' | ') : '');
+    await ensureFederalPrefillForYear(draft.year, Boolean(refresh));
+    if (token) {
+      const res = await request(refresh ? 'refreshTaxParameters' : 'getTaxParameters');
+      taxParams = res.params;
+      if (res.params && res.params.federal) {
+        federalPrefillByYear[Number(res.params.year)] = {
+          ...res.params.federal,
+          status: res.params.status,
+          updatedAt: res.params.updatedAt
+        };
+      }
+      const p31260 = apply31260Prefill(draft, false);
+      const p30000 = apply30000Prefill(draft, false);
+      if (p30000 || p31260) touch();
+      const notes = [];
+      notes.push(p30000 ? '30000=' + draft.lines['30000'].amount : explainPrefillSkip_('30000', draft));
+      notes.push(p31260 ? '31260=' + draft.lines['31260'].amount : explainPrefillSkip_('31260', draft));
+      message = 'Tax parameters ' + res.params.year + ' loaded (' + res.params.status + '). [' + notes.join(' | ') + ']' +
+        (res.changes && res.changes.length ? ' ' + res.changes.length + ' value(s) changed in the Tax_Parameters sheet; review them and set Status to APPROVED.' : '') +
+        (res.warnings && res.warnings.length ? ' Warnings: ' + res.warnings.join(' | ') : '');
+    } else {
+      const p31260 = apply31260Prefill(draft, false);
+      const p30000 = apply30000Prefill(draft, false);
+      if (p30000 || p31260) touch();
+      const notes = [];
+      notes.push(p30000 ? '30000=' + draft.lines['30000'].amount : explainPrefillSkip_('30000', draft));
+      notes.push(p31260 ? '31260=' + draft.lines['31260'].amount : explainPrefillSkip_('31260', draft));
+      message = 'CRA federal parameters for ' + draft.year + ' loaded. [' + notes.join(' | ') + ']';
+    }
   } catch (err) {
+    const p31260 = apply31260Prefill(draft, false);
+    const p30000 = apply30000Prefill(draft, false);
+    if (p30000 || p31260) touch();
     message = err.message;
   } finally {
     busy = false;
@@ -1245,7 +1352,9 @@ async function autoLoadServerDraft(){
       refreshSuggestions();
       dirty=false;
       revision=result.revision||0;
-      message='Saved draft loaded automatically.';
+      const p1=apply30000Prefill(draft,false);
+      const p2=apply31260Prefill(draft,false);
+      message='Saved draft loaded automatically'+(p1||p2?' (lines 30000/31260 auto-prefilled for '+draft.year+').':'.');
     }else{
       message='No saved draft found for this taxpayer and year.';
     }
@@ -1254,7 +1363,11 @@ async function autoLoadServerDraft(){
     autoLoadAttempted=false;
     message=err.message;
     render();
-  }finally{ busy=false; loadTaxParameters(false); }
+  }finally{
+    busy=false;
+    ensureFederalPrefillForYear(draft.year,false);
+    ensureTaxParamsForYear(draft.year);
+  }
 }
 function touch(){dirty=true;}
 function refreshSuggestions(){snapshot=typeof window.getT1InvestmentSnapshot==='function'?window.getT1InvestmentSnapshot():null;candidates=investmentCandidates(snapshot,draft);}
@@ -1276,7 +1389,36 @@ function lineFilterBar(rows){
  for(const [c] of rows){const s=statusOf(draft,c,candidates,!!snapshot,snapshot);if(s==='UNANSWERED'||s==='NEEDS_REVIEW')counts.ATTN++;else if(s==='ENTERED')counts.ENTERED++;else counts.DONE++;}
  return `<div class="t1-line-filter-bar"><span>Filter lines:</span>${[['ALL','All ('+counts.ALL+')'],['ATTN','Needs attention ('+counts.ATTN+')'],['ENTERED','Entered ('+counts.ENTERED+')'],['DONE','Confirmed / N/A ('+counts.DONE+')']].map(([k,t])=>`<button type="button" data-action="line-filter" data-filter="${k}" aria-pressed="${lineFilter===k}">${esc(t)}</button>`).join('')}</div>`;
 }
-function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
+function step4ParamsBar(){
+ const net23600=Number(draft.lines?.['23600']?.amount);
+ const bpa=get30000BpaForYear(draft.year,isFinite(net23600)?net23600:0);
+ const max31260=get31260MaxForYear(draft.year);
+ const fed=getFederalForYear_(draft.year);
+ if(bpa&&max31260){
+  return `<div class="t1-line-filter-bar" style="margin-bottom:.5rem"><span><strong>CRA ${draft.year} parameters</strong> (${esc(fed?.status||'FETCHED')}): Line 30000 BPA <strong>$${fmt(bpa.amount)}</strong> (range $${bpa.bpaMin.toLocaleString('en-CA')}–$${bpa.bpaMax.toLocaleString('en-CA')}) · Line 31260 max <strong>$${max31260.toLocaleString('en-CA')}</strong></span> <button type="button" data-action="prefill-30000-31260-step4">Apply ${draft.year} prefill to 30000 &amp; 31260</button> <button type="button" data-action="refresh-fed-prefill">Refresh from CRA</button></div>`;
+ }
+ if(_federalPrefillLoading){
+  return `<div class="t1-line-filter-bar" style="margin-bottom:.5rem"><span>Loading ${draft.year} CRA personal tax parameters from Tax_Parameters / CRA…</span></div>`;
+ }
+ return `<div class="t1-line-filter-bar" style="margin-bottom:.5rem"><span>CRA ${draft.year} parameters not loaded yet${_federalPrefillError?' ('+esc(_federalPrefillError)+')':''}.</span> <button type="button" data-action="refresh-fed-prefill">Load ${draft.year} CRA parameters</button></div>`;
+}
+function rowPrefillBtnHtml_(c,l){
+ if(c==='30000'){
+  const net23600=Number(draft.lines?.['23600']?.amount);
+  const info=get30000BpaForYear(draft.year,isFinite(net23600)?net23600:0);
+  if(!info)return '';
+  if(l.amount!==null&&Math.abs(Number(l.amount)-info.amount)<=0.005)return '';
+  return ` <button type="button" data-action="prefill-single" data-code="30000">Use ${draft.year} CRA BPA ($${fmt(info.amount)})</button>`;
+ }
+ if(c==='31260'){
+  const calc=compute31260TargetForDraft_(draft);
+  if(!calc)return '';
+  if(l.amount!==null&&Math.abs(Number(l.amount)-calc.amount)<=0.005)return '';
+  return ` <button type="button" data-action="prefill-single" data-code="31260">Use ${draft.year} CRA amount ($${fmt(calc.amount)})</button>`;
+ }
+ return '';
+}
+function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
 
 let slipEditor=null,slipEditorDirty=false;
 function freshSlip(type){return {id:'slip:'+Date.now()+':'+Math.random().toString(36).slice(2,9),type,issuer:'',account:'',reference:'',state:'ORIGINAL',replaces:'',included:true,confirmed:false,cadConfirmed:false,ownershipConfirmed:false,otherBoxesReviewed:false,boxes:Object.fromEntries(Object.keys(SLIP_BOXES[type]).map(k=>[k,null])),note:''};}
@@ -2256,12 +2398,12 @@ if (a === 'load-tax-params' || a === 'refresh-tax-params') {
 }
 
 if (a === 'prefill-30000-31260') {
-  if (!taxParams || Number(taxParams.year) !== Number(draft.year)) {
+  if (!get31260MaxForYear(draft.year) || !get30000BpaForYear(draft.year, 0)) {
     loadTaxParameters(false);
     return;
   }
-  const c1 = apply30000Prefill(draft);
-  const c2 = apply31260Prefill(draft);
+  const c1 = apply30000Prefill(draft, false);
+  const c2 = apply31260Prefill(draft, false);
   if (c1 || c2) touch();
   message = 'Prefill check: [' +
     (c1 ? '30000=' + draft.lines['30000'].amount : explainPrefillSkip_('30000', draft)) + ' | ' +
@@ -2789,7 +2931,7 @@ function render(){if(!host)return;migrateInvestment(draft);apply31260Prefill(dra
  
  ${draft.step===0?`<div class="t1-profile"><label>Province/territory at year-end<select data-province>${provinces.map(p=>`<option value="${p}" ${p===draft.province?'selected':''}>${p||'Select — not assumed'}</option>`).join('')}</select></label><label><input type="checkbox" data-province-confirmed ${draft.provinceConfirmed?'checked':''}>Province confirmed for this year</label><label>Residency / part-year / other profile notes<textarea data-residency>${esc(draft.residencyNote)}</textarea></label><label><input type="checkbox" data-profile-confirmed ${draft.profileConfirmed?'checked':''}>I have reviewed the taxpayer/year/province and applicable residency facts</label><p>No SIN or account password is required. Earlier years do not inherit 2025 tax rules or province. For 2021, review part-year residency and opening investment basis separately.</p></div>`:''}
  ${draft.step===1?investments():''}
- ${draft.step>0?(()=>{const stepRows=LINES.filter(x=>x[2]===draft.step);const filtered=stepRows.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot)));return `${lineFilterBar(stepRows)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description / guidance</th><th>Amount CAD</th><th>Status</th><th>Source / note</th></tr></thead><tbody>${filtered.map(row).join('')||'<tr><td colspan="5">No lines match this status filter on this step.</td></tr>'}</tbody></table></div>`;})():''}
+ ${draft.step>0?(()=>{const stepRows=LINES.filter(x=>x[2]===draft.step);const filtered=stepRows.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot)));return `${draft.step===3?step4ParamsBar():''}${lineFilterBar(stepRows)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description / guidance</th><th>Amount CAD</th><th>Status</th><th>Source / note</th></tr></thead><tbody>${filtered.map(row).join('')||'<tr><td colspan="5">No lines match this status filter on this step.</td></tr>'}</tbody></table></div>`;})():''}
  ${draft.step===2?step2CalculatorsUI():''}${draft.step===6?`<button type="button" data-action="refund">Suggest refund / balance from confirmed 43500 and 48200</button><p>This is arithmetic only, not tax payable calculation. Both totals must come from a complete return or supporting software/schedules.</p><label><input type="checkbox" data-other-reviewed ${draft.otherLinesReviewed?'checked':''}>Other applicable return lines and schedules have been reviewed outside this abbreviated panel</label><label>Other lines / schedule references<textarea data-other-note>${esc(draft.otherLinesNote)}</textarea></label><h3>Outstanding checks</h3><ul>${w.map(x=>`<li>${esc(x)}</li>`).join('')||'<li>Listed worksheet checks complete. This is not a certification that the return is correct or ready to file.</li>'}</ul><details open><summary>All requested T1 lines</summary>${lineFilterBar(LINES)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description</th><th>CAD</th><th>Status</th><th>Source</th></tr></thead><tbody>${LINES.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot))).map(([c,l])=>{const st=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(l)}</td><td>${fmt(draft.lines[c]?.amount)}</td><td>${statusBadge(st)}</td><td>${esc(draft.lines[c]?.source||'')}</td></tr>`;}).join('')||'<tr><td colspan="5">No lines match this status filter.</td></tr>'}</tbody></table></div></details>`:''}<div class="t1-controls"><button type="button" data-action="back" ${draft.step===0?'disabled':''}>Back</button><button type="button" data-action="next" ${draft.step===6?'disabled':''}>Next</button></div>`;
 }
 function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
@@ -3068,6 +3210,9 @@ function init(){
 };
  host.onclick=async e=>{const b=e.target.closest('button[data-action]');if(!b||busy)return;const a=b.dataset.action;try{
  if(a==='line-filter'){lineFilter=b.dataset.filter||'ALL';render();return;}
+ if(a==='refresh-fed-prefill'){delete _federalPrefillInFlight['failed:'+draft.year];message='Refreshing '+draft.year+' CRA parameters…';render();const fed=await ensureFederalPrefillForYear(draft.year,true);if(fed){const c1=apply30000Prefill(draft,false);const c2=apply31260Prefill(draft,false);if(c1||c2)touch();message='CRA '+draft.year+' federal parameters refreshed (30000 BPA max $'+Number(fed.bpa).toLocaleString('en-CA')+', 31260 max $'+Number(fed.employmentAmount).toLocaleString('en-CA')+').';}else{message=_federalPrefillError||'Could not load CRA parameters for '+draft.year+'.';}render();return;}
+ if(a==='prefill-30000-31260-step4'){if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const c1=apply30000Prefill(draft,true);const c2=apply31260Prefill(draft,true);if(c1||c2){touch();message='Applied '+draft.year+' CRA prefill: 30000 = $'+fmt(draft.lines['30000'].amount)+', 31260 = $'+fmt(draft.lines['31260'].amount)+' (marked ENTERED).';}else{message='No CRA parameter changes needed for 30000 / 31260.';}render();return;}
+ if(a==='prefill-single'){const code=b.dataset.code;if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const changed=code==='30000'?apply30000Prefill(draft,true):code==='31260'?apply31260Prefill(draft,true):false;if(changed){touch();message='Line '+code+' set to '+draft.year+' CRA amount ($'+fmt(draft.lines[code].amount)+', marked ENTERED).';}render();return;}
  if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','foreign','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
  if(a==='open-foreign'){draft.step=2;step2CalcView='foreign';touch();render();host.querySelector('#foreign-tax-v2')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
  if(a==='open-schedule'){draft.step=1;draft.investmentTab=8;touch();}if(a==='step'){draft.step=Number(b.dataset.index);touch();}if(a==='next'||a==='back'){draft.step=Math.max(0,Math.min(6,draft.step+(a==='next'?1:-1)));touch();}
@@ -3092,6 +3237,8 @@ if(a==='forget'){
 
 window.addEventListener('t1-investment-data-ready',()=>{
   refreshSuggestions();
+  delete _federalPrefillInFlight['failed:'+draft.year];
+  ensureFederalPrefillForYear(draft.year,false);
   autoLoadServerDraft();
 }); 
  window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
