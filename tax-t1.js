@@ -878,6 +878,15 @@ function provisionalParams(d) {
   return taxParamsEngine(taxParams);
 }
 
+function explainPrefillSkip_(code, d) {
+  const cur = (d && d.lines && d.lines[code]) || emptyLine();
+  if (cur.status === 'CONFIRMED' || cur.status === 'NA') return code + ': skipped (' + cur.status + ')';
+  const hasVal = !(cur.amount === null || cur.amount === undefined || cur.amount === '' ||
+    (Number(cur.amount) === 0 && cur.status === 'UNANSWERED'));
+  if (hasVal) return code + ': kept existing ' + cur.amount + ' (' + cur.status + ')';
+  return code + ': no parameter for ' + d.year;
+}
+
 async function loadTaxParameters(refresh) {
   if (busy) return;
   busy = true;
@@ -888,11 +897,11 @@ async function loadTaxParameters(refresh) {
     taxParams = res.params;
     const p31260 = apply31260Prefill(draft);
     const p30000 = apply30000Prefill(draft);
-    const prefilledList = [];
-    if (p30000) prefilledList.push('30000');
-    if (p31260) prefilledList.push('31260');
-    message = 'Tax parameters ' + res.params.year + ' loaded (' + res.params.status + ').' +
-      (prefilledList.length ? ' Prefilled line(s): ' + prefilledList.join(', ') + '.' : '') +
+    if (p30000 || p31260) touch();
+    const notes = [];
+    notes.push(p30000 ? '30000=' + draft.lines['30000'].amount : explainPrefillSkip_('30000', draft));
+    notes.push(p31260 ? '31260=' + draft.lines['31260'].amount : explainPrefillSkip_('31260', draft));
+    message = 'Tax parameters ' + res.params.year + ' loaded (' + res.params.status + '). [' + notes.join(' | ') + ']' +
       (res.changes && res.changes.length ? ' ' + res.changes.length + ' value(s) changed in the Tax_Parameters sheet; review them and set Status to APPROVED.' : '') +
       (res.warnings && res.warnings.length ? ' Warnings: ' + res.warnings.join(' | ') : '');
   } catch (err) {
@@ -904,12 +913,13 @@ async function loadTaxParameters(refresh) {
 }
 
 function taxParamsStatusHtml() {
-  const ok = taxParams && taxParams.year === draft.year;
+  const ok = taxParams && Number(taxParams.year) === Number(draft.year);
   return '<p>' + (ok
     ? 'Tax parameters ' + taxParams.year + ': ' + esc(taxParams.status) + (taxParams.updatedAt ? ' · ' + esc(taxParams.updatedAt) : '')
     : ft25Badge(false, 'Tax parameters for ' + draft.year + ' are not loaded')) + '</p>' +
     '<button type="button" data-ft25-action="load-tax-params">Load tax parameters</button>' +
-    '<button type="button" data-ft25-action="refresh-tax-params">Refresh from CRA / Alberta (updates sheet)</button>';
+    '<button type="button" data-ft25-action="refresh-tax-params">Refresh from CRA / Alberta (updates sheet)</button>' +
+    '<button type="button" data-ft25-action="prefill-30000-31260">Prefill 30000 &amp; 31260</button>';
 }
 
 
@@ -2242,6 +2252,21 @@ if(a==='apply-23600'){const n=foreign25NetIncome(draft);if(n.proposed23600===nul
 
 if (a === 'load-tax-params' || a === 'refresh-tax-params') {
   loadTaxParameters(a === 'refresh-tax-params');
+  return;
+}
+
+if (a === 'prefill-30000-31260') {
+  if (!taxParams || Number(taxParams.year) !== Number(draft.year)) {
+    loadTaxParameters(false);
+    return;
+  }
+  const c1 = apply30000Prefill(draft);
+  const c2 = apply31260Prefill(draft);
+  if (c1 || c2) touch();
+  message = 'Prefill check: [' +
+    (c1 ? '30000=' + draft.lines['30000'].amount : explainPrefillSkip_('30000', draft)) + ' | ' +
+    (c2 ? '31260=' + draft.lines['31260'].amount : explainPrefillSkip_('31260', draft)) + ']';
+  render();
   return;
 }
 
