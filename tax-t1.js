@@ -760,20 +760,72 @@ function get31260MaxForYear(year) {
   return null;
 }
 
+function get30000BpaForYear(year, netIncome) {
+  if (!taxParams || Number(taxParams.year) !== Number(year) || !taxParams.federal) return null;
+  const fed = taxParams.federal;
+  const bpaMax = Number(fed.bpa);
+  const bpaMin = Number(fed.bpaMin);
+  const phaseStart = Number(fed.bpaPhaseStart);
+  const phaseEnd = Number(fed.bpaPhaseEnd);
+  if (!(isFinite(bpaMax) && bpaMax > 0)) return null;
+  if (!(isFinite(bpaMin) && isFinite(phaseStart) && isFinite(phaseEnd) && phaseEnd > phaseStart)) {
+    return { amount: bpaMax, bpaMax, bpaMin: bpaMax };
+  }
+  const inc = Number(netIncome);
+  let amount = bpaMax;
+  if (isFinite(inc) && inc > phaseStart) {
+    if (inc >= phaseEnd) {
+      amount = bpaMin;
+    } else {
+      amount = bpaMax - (bpaMax - bpaMin) * ((inc - phaseStart) / (phaseEnd - phaseStart));
+    }
+  }
+  return { amount: Math.round(amount * 100) / 100, bpaMax, bpaMin };
+}
+
+function apply30000Prefill(d) {
+  if (!d || !d.lines) return false;
+  const net23600 = Number(d.lines['23600']?.amount);
+  const info = get30000BpaForYear(d.year, isFinite(net23600) ? net23600 : 0);
+  if (!info) return false;
+  const cur = d.lines['30000'] || emptyLine();
+  const isAuto = typeof cur.source === 'string' && cur.source.indexOf('Auto-prefill (CRA 30000') === 0;
+  const isBlank = cur.amount === null || cur.amount === undefined || cur.amount === '';
+  if (!isBlank && !isAuto) return false;
+  if (cur.status === 'CONFIRMED' || cur.status === 'NA') return false;
+  const target = info.amount;
+  const nextSource = 'Auto-prefill (CRA 30000 ' + d.year + ' BPA)';
+  if (cur.amount === target && cur.source === nextSource && cur.status === 'ENTERED') return false;
+  d.lines['30000'] = {
+    ...emptyLine(),
+    ...cur,
+    amount: target,
+    status: 'ENTERED',
+    source: nextSource,
+    note: isFinite(net23600) && net23600 > 0
+      ? 'Phase-out applied using line 23600 ($' + net23600.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '); range $' + info.bpaMin.toLocaleString('en-CA') + '–$' + info.bpaMax.toLocaleString('en-CA') + '.'
+      : 'Defaulted to ' + d.year + ' maximum BPA ($' + info.bpaMax.toLocaleString('en-CA') + '); will adjust for phase-out once line 23600 is entered.'
+  };
+  return true;
+}
+
 const _autoParamFetchTried = {};
 async function ensureTaxParamsForYear(year) {
   if (!year) return;
   if (taxParams && Number(taxParams.year) === Number(year)) return;
-  if (_autoParamFetchTried[year] || busy) return;
+  // Wait until write token is entered before marking this year as attempted.
+  if (!token || _autoParamFetchTried[year] || busy) return;
   _autoParamFetchTried[year] = true;
   try {
     const res = await request('getTaxParameters');
     if (res && res.params && Number(res.params.year) === Number(year)) {
       taxParams = res.params;
-      if (apply31260Prefill(draft)) render();
+      const c1 = apply31260Prefill(draft);
+      const c2 = apply30000Prefill(draft);
+      if (c1 || c2) render();
     }
   } catch (e) {
-    // Non-blocking: user can still click "Load tax parameters" manually.
+    // Allow retry if user clicks "Load tax parameters" manually.
   }
 }
 
@@ -833,6 +885,7 @@ async function loadTaxParameters(refresh) {
     const res = await request(refresh ? 'refreshTaxParameters' : 'getTaxParameters');
     taxParams = res.params;
     apply31260Prefill(draft);
+    apply30000Prefill(draft);
     message = 'Tax parameters ' + res.params.year + ' loaded (' + res.params.status + ').' +
       (res.changes && res.changes.length ? ' ' + res.changes.length + ' value(s) changed in the Tax_Parameters sheet; review them and set Status to APPROVED.' : '') +
       (res.warnings && res.warnings.length ? ' Warnings: ' + res.warnings.join(' | ') : '');
@@ -1190,7 +1243,7 @@ async function autoLoadServerDraft(){
 function touch(){dirty=true;}
 function refreshSuggestions(){snapshot=typeof window.getT1InvestmentSnapshot==='function'?window.getT1InvestmentSnapshot():null;candidates=investmentCandidates(snapshot,draft);}
 function warnings(){const out=[];out.push(...benefitsSummary(draft).blockers);if(draft.schedule3)out.push(...scheduleSummary(draft,snapshot).blockers);const emp=employmentSummary(draft);out.push(...emp.blockers);if((draft.dispositions||[]).length){const cap=dispositionSummary(draft,snapshot);out.push(...cap.blockers);if(cap.rows.some(x=>x.record.classification==='INCOME'))out.push('T5008 income-account transactions require separate reporting and are excluded from capital subtotals.');}if((draft.slips||[]).length||draft.contributions.some(c=>c.included)){const x=investmentSummary(draft,candidates,!!snapshot);out.push(...x.blockers);out.push(...x.notices);for(const c of ['12000','12100'])if(Number.isFinite(draft.lines[c]?.amount)&&Math.abs(draft.lines[c].amount-x.totals[c])>.005)out.push('Line '+c+' differs from the proposed investment summary; review/apply or document the independently supported amount. No overwrite was made.');}if(!draft.profileConfirmed||!draft.provinceConfirmed||!draft.province)out.push('Confirm taxpayer, province and residency profile.');if(draft.year!==2025)out.push('Verify all lines against this year’s return. Only the listed ordinary Schedule 3 calculation is enabled for supported years; other tax/credit calculations remain manual.');if(!draft.otherLinesReviewed)out.push('Review other applicable T1 lines/schedules; the listed lines are not the complete return.');if(snapshot?.capitalError)out.push('Existing capital calculation error: '+snapshot.capitalError);if(snapshot?.dividendError)out.push('Existing dividend calculation error: '+snapshot.dividendError);const missing=LINES.filter(([c])=>!['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot)));if(missing.length)out.push(missing.length+' listed lines are unanswered, unconfirmed or need re-review.');if(staleComponents(draft,candidates,!!snapshot).length)out.push('An accepted HSBC component changed or cannot currently be checked. Refresh/review it.');for(const c of ['12700','43500','48200','48400','48500'])if((draft.lines[c]?.amount??0)<0)out.push('Line '+c+' requires a non-negative amount; review the supporting calculation.');const f=refundSuggestions(draft);if(f&&['48400','48500'].some(c=>draft.lines[c]?.amount!==null&&Math.abs(draft.lines[c].amount-f[c])>.005))out.push('Entered refund/balance differs from confirmed payable/credits arithmetic.');return out;}
-function helper(code){return ({'12000':'Canadian taxable dividend amount, not cash received. Foreign dividends do not go here.','12100':'Include all relevant interest and foreign investment income. HSBC candidates need income-character verification. Do not duplicate IBKR slip amounts.','12600':'Net amount from the rental schedule, not gross rent.','12700':'Use the Schedule 3 tab to review selected dispositions and slip gains, current-year losses and the supported inclusion rate. Prior-year net capital loss claims remain separate at 25300. Special cases require external schedules.','15000':'Review the live arithmetic below the amount, include any unlisted income in the supporting total-income panel, and explicitly apply the reviewed complete total.','22100':'Enter eligible expenses from supporting records; no automatic fee deduction is made.','22215':'Use the applicable CPP/QPP schedule; not the entire CPP contribution.','23600':'Use the complete net-income calculation, including applicable deductions/repayments not shown here.','25300':'Enter the supported claim, not your entire loss carryforward balance.','26000':'Use the complete taxable-income calculation.','30000':'Year- and income-dependent; no fixed personal amount is hard-coded.','31260':(()=>{const m=typeof draft!=='undefined'?get31260MaxForYear(draft.year):null;return 'Year-dependent Canada employment amount'+(m?' ('+draft.year+' max from Tax Parameters: $'+m.toLocaleString('en-CA')+')':' (press Load/Refresh tax parameters for '+draft.year+')')+'; claim the lesser of the annual maximum and lines 10100 + 10400.';})(),'33200':'Use the applicable medical-expense worksheet and thresholds.','35000':'This is not a straight sum of personal/expense face amounts. Enter the schedule/software result.','40425':'Canadian dividend tax credit from the applicable slip/schedule.','40500':'Use the allowable foreign-tax-credit calculation, not simply total withholding.','41500':'Verify this line’s applicability and label for the selected year.','42000':'Enter the federal-tax schedule/software result. No bracket engine is included.','42800':'Enter the province-specific schedule/software result.','43500':'Enter total payable from the complete return, not only federal plus provincial tax.','43700':'Canadian income tax deducted; do not insert foreign dividend withholding.','48200':'Total credits from the complete return; includes payments/credits beyond the lines shown here.'})[code]||'Enter the applicable amount from the tax slip, supporting schedule or tax software. Zero / not applicable must be explicitly confirmed.';}
+function helper(code){return ({'12000':'Canadian taxable dividend amount, not cash received. Foreign dividends do not go here.','12100':'Include all relevant interest and foreign investment income. HSBC candidates need income-character verification. Do not duplicate IBKR slip amounts.','12600':'Net amount from the rental schedule, not gross rent.','12700':'Use the Schedule 3 tab to review selected dispositions and slip gains, current-year losses and the supported inclusion rate. Prior-year net capital loss claims remain separate at 25300. Special cases require external schedules.','15000':'Review the live arithmetic below the amount, include any unlisted income in the supporting total-income panel, and explicitly apply the reviewed complete total.','22100':'Enter eligible expenses from supporting records; no automatic fee deduction is made.','22215':'Use the applicable CPP/QPP schedule; not the entire CPP contribution.','23600':'Use the complete net-income calculation, including applicable deductions/repayments not shown here.','25300':'Enter the supported claim, not your entire loss carryforward balance.','26000':'Use the complete taxable-income calculation.','30000':(()=>{const b=typeof draft!=='undefined'?get30000BpaForYear(draft.year,draft.lines?.['23600']?.amount||0):null;return 'Year- and income-dependent basic personal amount'+(b?' ('+draft.year+' range from Tax Parameters: $'+b.bpaMin.toLocaleString('en-CA')+'–$'+b.bpaMax.toLocaleString('en-CA')+')':' (enter token / press Load tax parameters for '+draft.year+')')+'.';})(),'31260':(()=>{const m=typeof draft!=='undefined'?get31260MaxForYear(draft.year):null;return 'Year-dependent Canada employment amount'+(m?' ('+draft.year+' max from Tax Parameters: $'+m.toLocaleString('en-CA')+')':' (press Load/Refresh tax parameters for '+draft.year+')')+'; claim the lesser of the annual maximum and lines 10100 + 10400.';})(),'33200':'Use the applicable medical-expense worksheet and thresholds.','35000':'This is not a straight sum of personal/expense face amounts. Enter the schedule/software result.','40425':'Canadian dividend tax credit from the applicable slip/schedule.','40500':'Use the allowable foreign-tax-credit calculation, not simply total withholding.','41500':'Verify this line’s applicability and label for the selected year.','42000':'Enter the federal-tax schedule/software result. No bracket engine is included.','42800':'Enter the province-specific schedule/software result.','43500':'Enter total payable from the complete return, not only federal plus provincial tax.','43700':'Canadian income tax deducted; do not insert foreign dividend withholding.','48200':'Total credits from the complete return; includes payments/credits beyond the lines shown here.'})[code]||'Enter the applicable amount from the tax slip, supporting schedule or tax software. Zero / not applicable must be explicitly confirmed.';}
 function statusBadge(s){
  const cls=s==='CONFIRMED'?'confirmed':s==='NA'?'na':s==='ENTERED'?'entered':s==='NEEDS_REVIEW'?'review':'unanswered';
  const label=s==='NA'?'ZERO / N/A':s.replace(/_/g,' ');
@@ -2666,7 +2719,7 @@ function nextStepBanner(){
  return `<div class="t1-next-banner t1-next-ready"><strong>Ready for Final Review:</strong> Verify refund/balance (48400/48500), check outstanding items, and save to Google Sheets. <button type="button" data-action="step" data-index="6">Open Final Review</button></div>`;
 }
 
-function render(){if(!host)return;migrateInvestment(draft);apply31260Prefill(draft);ensureTaxParamsForYear(draft.year);const w=warnings(),done=LINES.filter(([c])=>['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
+function render(){if(!host)return;migrateInvestment(draft);apply31260Prefill(draft);apply30000Prefill(draft);ensureTaxParamsForYear(draft.year);const w=warnings(),done=LINES.filter(([c])=>['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
  const stepBadge=i=>{
   if(i===0)return draft.profileConfirmed&&draft.provinceConfirmed&&draft.province?' ✓':'';
   const rows=LINES.filter(x=>x[2]===i);
