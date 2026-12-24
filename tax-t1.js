@@ -2690,6 +2690,7 @@ function foreign25UI(){
     <button type="button" data-ft25-action="extract-rental">Use reviewed T776 foreign rent &amp; tax</button>
     <button type="button" data-ft25-action="extract-slips">Use included T5/T3 foreign income &amp; tax</button>
     <button type="button" data-ft25-action="extract-hsbc">Use accepted HSBC income &amp; withholding</button>
+    <button type="button" data-ft25-action="fill-zero-deductions">Set blank 20(11)/20(12) to 0</button>
     <button type="button" data-ft25-action="add">+ Add country</button>
    </div>
    <div class="t1-scroll">
@@ -2708,10 +2709,10 @@ function foreign25UI(){
       ${f.countries.map((c,i)=>`
        <tr>
         <td><input data-ft25-row="${i}" data-ft25-field="country" value="${esc(c.country)}" maxlength="120" placeholder="e.g. UNITED STATES"></td>
-        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="netBefore" value="${esc(c.netBefore??'')}" placeholder="0.00"></td>
-        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="taxBefore" value="${esc(c.taxBefore??'')}" placeholder="0.00"></td>
-        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="d11" value="${esc(c.d11??'')}" placeholder="0"></td>
-        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="d12" value="${esc(c.d12??'')}" placeholder="0"></td>
+        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="netBefore" value="${esc(c.netBefore??'')}" placeholder="Required"${c.netBefore===null?' style="border-color:#e06c75"':''}></td>
+        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="taxBefore" value="${esc(c.taxBefore??'')}" placeholder="Required"${c.taxBefore===null?' style="border-color:#e06c75"':''}></td>
+        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="d11" value="${esc(c.d11??'')}" placeholder="Type 0 if none"${c.d11===null?' style="border-color:#e06c75"':''}></td>
+        <td><input inputmode="decimal" data-ft25-row="${i}" data-ft25-field="d12" value="${esc(c.d12??'')}" placeholder="Type 0 if none"${c.d12===null?' style="border-color:#e06c75"':''}></td>
         <td><button type="button" data-ft25-action="remove" data-index="${i}">Remove</button></td>
        </tr>
        <tr class="ft25-ref-row">
@@ -3249,6 +3250,23 @@ if(a==='extract-hsbc'){
     summaryParts.join(' | ')+
     '. Verify each row\'s treaty country and deduction choices, then save the draft explicitly.';
 
+  render();
+  return;
+}
+
+if(a==='fill-zero-deductions'){
+  const f=ensure();
+  let filled=0;
+  for(const c of f.countries){
+    if(c.d11===null||c.d11===undefined){c.d11=0;filled++;}
+    if(c.d12===null||c.d12===undefined){c.d12=0;filled++;}
+  }
+  if(filled){
+    f.scope=false;f.reviewed=false;touch();
+    message='Set '+filled+' blank 20(11)/20(12) field(s) to explicit 0. Review Step A, then check Step C and save draft.';
+  }else{
+    message='No blank 20(11)/20(12) fields found.';
+  }
   render();
   return;
 }
