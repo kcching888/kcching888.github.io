@@ -1507,7 +1507,7 @@ function rowPrefillBtnHtml_(c,l){
  }
  return '';
 }
-function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
+function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${c==='25300'?'<button type="button" data-action="open-t1436">Open T1436 / 25300 calculator</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
 
 let slipEditor=null,slipEditorDirty=false;
 function freshSlip(type){return {id:'slip:'+Date.now()+':'+Math.random().toString(36).slice(2,9),type,issuer:'',account:'',reference:'',state:'ORIGINAL',replaces:'',included:true,confirmed:false,cadConfirmed:false,ownershipConfirmed:false,otherBoxesReviewed:false,boxes:Object.fromEntries(Object.keys(SLIP_BOXES[type]).map(k=>[k,null])),note:''};}
@@ -2237,19 +2237,96 @@ function planT776ForeignTransfer(d){
  return {draft:next,groups:[...groups.values()]};
 }
 
+let _t1436Rows=[{period:'2024',amount:''}];
+
+function t1436Factor_(period){
+ const p=String(period||'').trim();
+ if(p==='1988-1989'||p==='1988'||p==='1989')return {factor:0.75,rate:'66.67%',label:'1988–1989 (66.67% → 50%, ×0.75)'};
+ if(p==='1990-2000a'||(/^199\d$/.test(p)))return {factor:2/3,rate:'75%',label:'1990–Feb 27, 2000 (75% → 50%, ×2/3)'};
+ if(p==='2000b')return {factor:0.75,rate:'66.67%',label:'Feb 28–Oct 17, 2000 (66.67% → 50%, ×0.75)'};
+ return {factor:1,rate:'50%',label:p||'Oct 18, 2000+ (50% → 50%, ×1.00)'};
+}
+
+function t1436Compute_(d){
+ const capGain=Number(d.lines?.['12700']?.amount);
+ const line12700=Number.isFinite(capGain)&&capGain>0 ? Math.round(capGain*100)/100 : 0;
+ let poolCents=0;
+ const details=[];
+ for(const r of _t1436Rows){
+  const raw=String(r.amount??'').trim().replace(/,/g,'');
+  if(!raw)continue;
+  const n=Number(raw);
+  if(!Number.isFinite(n)||n<0)continue;
+  const f=t1436Factor_(r.period);
+  const adjCents=Math.round(n*f.factor*100);
+  poolCents+=adjCents;
+  details.push({period:r.period,raw:n,factor:f.factor,rate:f.rate,adjusted:adjCents/100});
+ }
+ const adjustedPool=poolCents/100;
+ const suggestedClaim=Math.round(Math.min(adjustedPool,line12700)*100)/100;
+ const remaining=Math.round(Math.max(0,adjustedPool-suggestedClaim)*100)/100;
+ return {line12700,adjustedPool,suggestedClaim,remaining,details};
+}
+
+function t1436UI(){
+ const x=t1436Compute_(draft);
+ const cur=draft.lines?.['25300']||emptyLine();
+ const periodOpts=[
+  ...Array.from({length:Math.max(1,draft.year-2020)},(_,i)=>String(draft.year-1-i)).map(y=>[y,y+' (50% → ×1.00)']),
+  ['2000c','Oct 18, 2000 – 2020 (50% → ×1.00)'],
+  ['2000b','Feb 28 – Oct 17, 2000 (66.67% → ×0.75)'],
+  ['1990-2000a','1990 – Feb 27, 2000 (75% → ×2/3)'],
+  ['1988-1989','1988 – 1989 (66.67% → ×0.75)'],
+  ['pre1988','Before 1988 (50% → ×1.00)']
+ ];
+ return `<section id="t1436-worksheet" class="ft25-panel">
+  <h4>T1436 — Net capital losses of other years (Line 25300)</h4>
+  <p><small>Enter your <strong>unapplied net capital loss</strong> balances from CRA My Account / Notice of Assessment (not gross capital losses). The worksheet applies the CRA historical inclusion-rate adjustment to match the current 50% inclusion rate and caps your claim at Line 12700 (taxable capital gains). This keeps your T1 draft schema unchanged — saving writes the result and breakdown note into Line 25300.</small></p>
+  <div class="t1-scroll"><table><thead><tr><th>Loss year / period</th><th class="num">Unapplied net capital loss (CAD)</th><th class="num">Factor to 50%</th><th class="num">Adjusted loss (CAD)</th><th>Action</th></tr></thead><tbody>
+   ${_t1436Rows.map((r,i)=>{
+    const f=t1436Factor_(r.period);
+    const raw=Number(String(r.amount??'').trim().replace(/,/g,''));
+    const adj=Number.isFinite(raw)&&raw>=0&&String(r.amount??'').trim()!=='' ? raw*f.factor : null;
+    return `<tr>
+     <td><select data-t1436-row="${i}" data-t1436-field="period" aria-label="Loss period">${periodOpts.map(([v,t])=>`<option value="${v}" ${r.period===v?'selected':''}>${esc(t)}</option>`).join('')}</select></td>
+     <td class="num"><input data-t1436-row="${i}" data-t1436-field="amount" inputmode="decimal" value="${esc(r.amount??'')}" placeholder="0.00" aria-label="Unapplied net capital loss CAD"></td>
+     <td class="num">×${f.factor===2/3?'0.6667':f.factor.toFixed(2)}</td>
+     <td class="num">${adj===null?'—':fmt(adj)}</td>
+     <td><button type="button" data-action="t1436-remove" data-index="${i}">Remove</button></td>
+    </tr>`;
+   }).join('')}
+  </tbody></table></div>
+  <div class="t1-controls" style="margin:.5rem 0">
+   <button type="button" data-action="t1436-add">+ Add prior-year loss</button>
+   <button type="button" data-action="t1436-apply">Apply $${fmt(x.suggestedClaim)} to Line 25300</button>
+   <button type="button" data-action="t1436-zero">Set Line 25300 to $0 (none)</button>
+  </div>
+  <dl>
+   <dt>Total adjusted unapplied loss pool (at 50%)</dt><dd>CAD ${fmt(x.adjustedPool)}</dd>
+   <dt>Current Line 12700 (maximum claim allowed)</dt><dd>CAD ${fmt(x.line12700)}${draft.lines?.['12700']?.amount===null?' (not entered yet — enter/apply Schedule 3 first)':''}</dd>
+   <dt>Suggested Line 25300 claim</dt><dd><strong>CAD ${fmt(x.suggestedClaim)}</strong></dd>
+   <dt>Estimated remaining carryforward (at 50%)</dt><dd>CAD ${fmt(x.remaining)}</dd>
+   <dt>Current draft Line 25300</dt><dd>${cur.amount===null?'Unanswered':'CAD '+fmt(cur.amount)} (${esc(cur.status)})</dd>
+  </dl>
+  <p><small>Note: Applying replaces Line 25300 as <code>ENTERED</code> and records the year breakdown in its note. Remember to update T2209 Note 3 adjusted net income / Line 26000 afterwards, then click <strong>Save draft to Sheets</strong>.</small></p>
+ </section>`;
+}
+
 function step2CalculatorsUI(){
- const items=[['none','Hide calculators'],['income','Line 15000 (Total Income)'],['cpp','Schedule 8 (CPP)'],['rental','T776 (Rental)'],['employment','T777 (Employment Exp.)'],['foreign','T2209 / T2036 (Foreign Tax)'],['all','Show all']];
+ const items=[['none','Hide calculators'],['income','Line 15000 (Total Income)'],['cpp','Schedule 8 (CPP)'],['rental','T776 (Rental)'],['employment','T777 (Employment Exp.)'],['t1436','T1436 (Line 25300 Losses)'],['foreign','T2209 / T2036 (Foreign Tax)'],['all','Show all']];
  const badge=k=>{
   if(k==='none'||k==='all')return '';
+  if(k==='t1436'){const st=draft.lines?.['25300']?.status;return st==='CONFIRMED'||st==='NA'?' ✓':st==='ENTERED'?' •':'';}
   if(k==='foreign'){const b=foreign25Summary(draft).blockers.length;return b?' ('+b+')':' ✓';}
   const b=form5Summary(draft,k,snapshot).blockers.length;return b?' ('+b+')':' ✓';
  };
  let panel='';
  if(['income','cpp','rental','employment'].includes(step2CalcView)){forms5Tab=step2CalcView;panel=forms5UI();}
+ else if(step2CalcView==='t1436'){panel=t1436UI();}
  else if(step2CalcView==='foreign'){panel=foreign25UI();}
  else if(step2CalcView==='all'){
   const saved=forms5Tab;
-  panel=['income','cpp','rental','employment'].map(k=>{forms5Tab=k;return forms5UI();}).join('')+foreign25UI();
+  panel=['income','cpp','rental','employment'].map(k=>{forms5Tab=k;return forms5UI();}).join('')+t1436UI()+foreign25UI();
   forms5Tab=saved;
  }
  return `<section class="t1-calc-switcher"><h3>Step 2 Supporting Calculators</h3><nav class="t1-controls" aria-label="Step 2 supporting calculators">${items.map(([k,t])=>`<button type="button" data-action="step2-calc" data-calc="${k}" aria-pressed="${step2CalcView===k}">${esc(t+badge(k))}</button>`).join('')}</nav>${panel}</section>`;
@@ -3231,6 +3308,15 @@ function init(){
  host.onchange = async e => {
   const t = e.target;
   try {
+    if (t.dataset.t1436Field !== undefined) {
+      const idx = Number(t.dataset.t1436Row);
+      if (_t1436Rows[idx]) {
+        _t1436Rows[idx][t.dataset.t1436Field] = t.value;
+      }
+      render();
+      return;
+    }
+
     if (t.dataset.line) {
       setLine(t.dataset.line, t.dataset.field, t.value);
       render();
@@ -3310,7 +3396,12 @@ function init(){
  if(a==='refresh-fed-prefill'){delete _federalPrefillInFlight['failed:'+draft.year];message='Refreshing '+draft.year+' CRA parameters…';render();const fed=await ensureFederalPrefillForYear(draft.year,true);if(fed){const c1=apply30000Prefill(draft,false);const c2=apply31260Prefill(draft,false);if(c1||c2)touch();message='CRA '+draft.year+' federal parameters refreshed (30000 BPA max $'+Number(fed.bpa).toLocaleString('en-CA')+', 31260 max $'+Number(fed.employmentAmount).toLocaleString('en-CA')+').';}else{message=_federalPrefillError||'Could not load CRA parameters for '+draft.year+'.';}render();return;}
  if(a==='prefill-30000-31260-step4'){if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const c1=apply30000Prefill(draft,true);const c2=apply31260Prefill(draft,true);if(c1||c2){touch();message='Applied '+draft.year+' CRA prefill: 30000 = $'+fmt(draft.lines['30000'].amount)+', 31260 = $'+fmt(draft.lines['31260'].amount)+' (marked ENTERED).';}else{message='No CRA parameter changes needed for 30000 / 31260.';}render();return;}
  if(a==='prefill-single'){const code=b.dataset.code;if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const changed=code==='30000'?apply30000Prefill(draft,true):code==='31260'?apply31260Prefill(draft,true):false;if(changed){touch();message='Line '+code+' set to '+draft.year+' CRA amount ($'+fmt(draft.lines[code].amount)+', marked ENTERED).';}render();return;}
- if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','foreign','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
+ if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','t1436','foreign','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
+ if(a==='open-t1436'){draft.step=2;step2CalcView='t1436';touch();render();host.querySelector('#t1436-worksheet')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
+ if(a==='t1436-add'){_t1436Rows.push({period:String(Math.max(2021,draft.year-1)),amount:''});render();return;}
+ if(a==='t1436-remove'){const idx=Number(b.dataset.index);_t1436Rows.splice(idx,1);if(!_t1436Rows.length)_t1436Rows.push({period:String(Math.max(2021,draft.year-1)),amount:''});render();return;}
+ if(a==='t1436-zero'){if(!confirm('Set Line 25300 (Net capital losses of other years) to $0.00 / NOT APPLICABLE?'))return;draft.lines['25300']={...emptyLine(),...(draft.lines['25300']||{}),amount:0,status:'NA',source:'T1436 — no prior-year net capital losses claimed',basisHash:'',componentHash:''};touch();message='Line 25300 set to $0.00 (ZERO / NOT APPLICABLE). Save draft to persist.';render();return;}
+ if(a==='t1436-apply'){const x=t1436Compute_(draft);if(!x.details.length)throw Error('Enter at least one unapplied net capital loss amount first.');const summary=x.details.map(d=>d.period+': $'+fmt(d.raw)+(d.factor!==1?' → $'+fmt(d.adjusted):'')).join(', ');if(!confirm('REPLACE Line 25300 with CAD '+fmt(x.suggestedClaim)+'?\n\nAdjusted loss pool: CAD '+fmt(x.adjustedPool)+'\nLine 12700 cap: CAD '+fmt(x.line12700)+'\nRemaining carryforward: CAD '+fmt(x.remaining)+'\nBreakdown: '+summary+'\n\nStatus becomes ENTERED (not CONFIRMED). Save draft explicitly.'))return;draft.lines['25300']={...emptyLine(),...(draft.lines['25300']||{}),amount:x.suggestedClaim,status:'ENTERED',source:'T1436 net capital loss carryforward ('+draft.year+')',note:'Applied $'+fmt(x.suggestedClaim)+' of $'+fmt(x.adjustedPool)+' adjusted loss(es) ['+summary+'] against Line 12700 ($'+fmt(x.line12700)+'). Remaining carryforward ≈ $'+fmt(x.remaining)+'.',basisHash:'',componentHash:''};touch();message='Line 25300 set to CAD '+fmt(x.suggestedClaim)+' (ENTERED). Review T2209 / Line 26000 and save the draft.';render();return;}
  if(a==='open-foreign'){draft.step=2;step2CalcView='foreign';touch();render();host.querySelector('#foreign-tax-v2')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
  if(a==='open-schedule'){draft.step=1;draft.investmentTab=8;touch();}if(a==='step'){draft.step=Number(b.dataset.index);touch();}if(a==='next'||a==='back'){draft.step=Math.max(0,Math.min(6,draft.step+(a==='next'?1:-1)));touch();}
  if(a==='switch'){const id=host.querySelector('[data-profile-id]').value.trim().toLowerCase(),name=host.querySelector('[data-profile-name]').value.trim(),year=Number(host.querySelector('[data-select-year]').value);if(!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)||!name)throw Error('Enter a stable taxpayer ID and display name.');if(id===draft.taxpayer.id&&year===draft.year){draft.taxpayer.name=name;draft.profileConfirmed=false;touch();}else if(discard()){draft=blank(year,id,name);revision=0;dirty=false;message='New in-memory draft. Load server draft if one already exists.';}refreshSuggestions();}
