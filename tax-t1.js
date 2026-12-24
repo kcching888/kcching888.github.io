@@ -469,7 +469,7 @@ if(!keys(f.provincial,['amount','basis'])||!money(f.provincial.amount)||!text(f.
 // if(!money(f.proposed2012))throw Error('Invalid proposed 20(12) amount.');
 // if(f.proposed2012<0)throw Error('20(12) cannot be negative.');
 //}
-function foreign25Basis(d){const f=JSON.parse(JSON.stringify(d.foreignTax||freshForeign25()));delete f.provincial;delete f.baseline2012;delete f.comparison2012;delete f.recalculated;return 'FT25:'+hash({year:d.year,province:d.province,provinceConfirmed:d.provinceConfirmed,taxpayer:d.taxpayer,form:f,deductionLine:d.lines?.['23200']?.amount??null,lines:Object.fromEntries(Object.entries(d.lines||{}).filter(([k])=>!['40500','23200'].includes(k))),slips:d.slips,contributions:d.contributions,forms5:d.forms5});}
+function foreign25Basis(d){const f=JSON.parse(JSON.stringify(d.foreignTax||freshForeign25()));delete f.provincial;delete f.baseline2012;delete f.comparison2012;delete f.recalculated;const downstream=new Set(['40500','23200','26000','35000','42000','42800','43500','43700','44800','45200','45300','47600','48200','48400','48500']);return 'FT25:'+hash({year:d.year,province:d.province,provinceConfirmed:d.provinceConfirmed,taxpayer:d.taxpayer,form:f,deductionLine:d.lines?.['23200']?.amount??null,lines:Object.fromEntries(Object.entries(d.lines||{}).filter(([k])=>!downstream.has(k))),slips:d.slips,contributions:d.contributions,forms5:d.forms5});}
 
 function inferHsbcTaxCountry(r){
   const explicit=String(r?.country||r?.taxCountry||'').trim();
