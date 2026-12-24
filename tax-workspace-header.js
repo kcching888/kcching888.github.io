@@ -121,7 +121,8 @@ if(readinessYearControl?.closest('label')){
    header=document.createElement('header');
    header.id='cra-workspace-header';
    const title=document.createElement('h1');
-   title.textContent='CRA Tax Reporting';
+   const ver=document.querySelector('meta[name="version"]')?.content?.trim()||'';
+   title.textContent='CRA Tax Reporting'+(ver?' v'+ver:'');
    const tabs=document.createElement('div');tabs.id='cra-workspace-tabs';
    function choice(key,text){
      const wrap=document.createElement('div');wrap.className='cra-workspace-choice';
