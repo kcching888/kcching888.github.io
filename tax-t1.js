@@ -471,6 +471,29 @@ if(!keys(f.provincial,['amount','basis'])||!money(f.provincial.amount)||!text(f.
 //}
 function foreign25Basis(d){const f=JSON.parse(JSON.stringify(d.foreignTax||freshForeign25()));delete f.provincial;delete f.baseline2012;delete f.comparison2012;delete f.recalculated;return 'FT25:'+hash({year:d.year,province:d.province,provinceConfirmed:d.provinceConfirmed,taxpayer:d.taxpayer,form:f,deductionLine:d.lines?.['23200']?.amount??null,lines:Object.fromEntries(Object.entries(d.lines||{}).filter(([k])=>!['40500','23200'].includes(k))),slips:d.slips,contributions:d.contributions,forms5:d.forms5});}
 
+function inferHsbcTaxCountry(r){
+  const explicit=String(r?.country||r?.taxCountry||'').trim();
+  if(explicit)return explicit;
+  const shareType=String(r?.shareType||'').trim();
+  const sym=String(r?.symbol||'').trim().toUpperCase();
+  const desc=String(r?.description||'').trim();
+  const ccy=String(r?.currency||'').trim().toUpperCase();
+  const isUnitTrust=/^U\d+/i.test(sym)||/\(UNT\)|\bUT\s+CASH\s+DIVIDEND\b/i.test(desc);
+  if(/\b(H[- ]?SHARE|CHINA|PRC|MAINLAND|RED[- ]?CHIP|A[- ]?SHARE)\b/i.test(shareType))return 'China';
+  if(/\b(US|U\.S\.|USA|UNITED STATES|ADR)\b/i.test(shareType))return 'United States';
+  if(/\b(CANADA|CANADIAN|CDN)\b/i.test(shareType))return 'Canada';
+  if(/\b(HK|HONG KONG)\b/i.test(shareType))return 'Hong Kong';
+  if(!isUnitTrust&&/(?:-\s*H\s*SHS?\b|\bH[- ]?SHS?\b|\bH[- ]?SHARES?\b|\bCHINA\b)/i.test(desc)&&/^\d{4,5}(?:\.HK)?$/i.test(sym)){
+    return 'China';
+  }
+  if(isUnitTrust)return 'Hong Kong';
+  if(ccy==='USD'&&!/^\d{4,5}(?:\.HK)?$/i.test(sym))return 'United States';
+  if(ccy==='HKD'||/^\d{4,5}(?:\.HK)?$/i.test(sym))return 'Hong Kong';
+  if(ccy==='CNH'||ccy==='CNY')return 'China';
+  if(ccy==='CAD')return 'Canada';
+  return 'Other / Verify Country';
+}
+
 function extractAcceptedHsbcForeign(d, snap){
   if(!snap || !Array.isArray(snap.dividendRows)){
     throw Error('Load investment data before extracting HSBC withholding.');
@@ -493,6 +516,7 @@ function extractAcceptedHsbcForeign(d, snap){
   const groups=investmentCandidates(snap,d);
   const usedRows=new Set();
   const accounts=[];
+  const countryBuckets=new Map();
   let incomeCents=0;
   let taxCents=0;
   let unresolved=0;
@@ -554,6 +578,7 @@ function extractAcceptedHsbcForeign(d, snap){
         );
       }
 
+      const rowGrossCents=Math.round((Number(r.grossCad)||0)*100);
       accountGross+=r.grossCad;
 
       const paired=Number(r.pairedTaxCount)>0;
@@ -567,6 +592,14 @@ function extractAcceptedHsbcForeign(d, snap){
         Number.isFinite(r.withholdingCad) &&
         r.withholdingCad>=0;
 
+      const rowTaxCents=validRecordedTax ? Math.round(r.withholdingCad*100) : 0;
+      const rowUnresolved=!validRecordedTax && !configuredZero;
+      const rowReviewFlag=
+        /ambiguous|missing|unavailable|differs/i.test(
+          String(r.withholdingReview||'')
+        ) ||
+        /Ambiguous withholding match/i.test(String(r.status||''));
+
       if(validRecordedTax){
         accountTax+=r.withholdingCad;
       }else if(configuredZero){
@@ -575,14 +608,33 @@ function extractAcceptedHsbcForeign(d, snap){
         accountUnresolved++;
       }
 
-      if(
-        /ambiguous|missing|unavailable|differs/i.test(
-          String(r.withholdingReview||'')
-        ) ||
-        /Ambiguous withholding match/i.test(String(r.status||''))
-      ){
+      if(rowReviewFlag){
         reviewFlags++;
       }
+
+      const country=inferHsbcTaxCountry(r);
+      if(!countryBuckets.has(country)){
+        countryBuckets.set(country,{
+          country,
+          payments:0,
+          incomeCents:0,
+          taxCents:0,
+          unresolved:0,
+          configuredZeros:0,
+          reviewFlags:0,
+          symbols:new Set(),
+          accounts:new Set()
+        });
+      }
+      const bucket=countryBuckets.get(country);
+      bucket.payments++;
+      bucket.incomeCents+=rowGrossCents;
+      bucket.taxCents+=rowTaxCents;
+      if(rowUnresolved)bucket.unresolved++;
+      if(configuredZero)bucket.configuredZeros++;
+      if(rowReviewFlag)bucket.reviewFlags++;
+      if(r.symbol)bucket.symbols.add(String(r.symbol).trim().toUpperCase());
+      bucket.accounts.add(component.account);
     }
 
     const grossCents=Math.round(accountGross*100);
@@ -622,6 +674,42 @@ function extractAcceptedHsbcForeign(d, snap){
     unresolved+=accountUnresolved;
   }
 
+  const standaloneTotal=accounts.reduce((s,a)=>s+a.standalone,0);
+  const countryOrder={'United States':1,'China':2,'Hong Kong':3,'Canada':4,'Other / Verify Country':99};
+  const countryGroups=[...countryBuckets.values()]
+    .sort((a,b)=>(countryOrder[a.country]||50)-(countryOrder[b.country]||50)||a.country.localeCompare(b.country))
+    .map(b=>{
+      const symbols=[...b.symbols].sort();
+      const accts=[...b.accounts].sort();
+      const symSummary=symbols.length<=8 ? symbols.join(', ') : symbols.slice(0,8).join(', ')+' (+'+(symbols.length-8)+' more)';
+      const ref=(
+        'HSBC '+b.country+' ('+accts.join(', ')+'): '+
+        b.payments+' payment(s)'+
+        (symSummary ? ' ['+symSummary+']' : '')+
+        ', gross CAD '+(b.incomeCents/100).toFixed(2)+
+        ', recorded withholding CAD '+(b.taxCents/100).toFixed(2)+
+        ', unresolved '+b.unresolved+
+        ', configured-zero '+b.configuredZeros+
+        ', review flags '+b.reviewFlags+
+        (standaloneTotal ? ', account standalone tax excluded '+standaloneTotal : '')+
+        '. Country inferred from Stock_list/symbol/CCY — verify treaty country & consolidate across brokers on final T2209.'
+      ).slice(0,3000);
+      return {
+        country:b.country,
+        label:b.country+' (HSBC)',
+        payments:b.payments,
+        income:b.incomeCents/100,
+        recordedTax:b.taxCents/100,
+        tax:b.unresolved ? null : b.taxCents/100,
+        unresolved:b.unresolved,
+        configuredZeros:b.configuredZeros,
+        reviewFlags:b.reviewFlags,
+        symbols,
+        accounts:accts,
+        reference:ref
+      };
+    });
+
   const reference=accounts.map(a=>
     'HSBC '+a.account+
     ': '+a.payments+' selected payments'+
@@ -649,6 +737,7 @@ function extractAcceptedHsbcForeign(d, snap){
     tax:unresolved ? null : taxCents/100,
     unresolved,
     accounts,
+    countryGroups,
     reference
   };
 }
@@ -2661,48 +2750,51 @@ if(a==='extract-hsbc'){
 
   const extracted=extractAcceptedHsbcForeign(draft,liveSnapshot);
   const f=draft.foreignTax||freshForeign25();
-  const label='HSBC accepted foreign-income components';
-
-  const existing=f.countries.filter(c=>
-    c.country.trim().toUpperCase()===label.toUpperCase()
+  const legacyLabel='HSBC accepted foreign-income components';
+  const legacyRows=f.countries.filter(c=>
+    c.country.trim().toUpperCase()===legacyLabel.toUpperCase()
   );
+  const countryGroups=extracted.countryGroups||[];
 
-  if(existing.length>1){
-    throw Error(
-      'Duplicate HSBC extraction rows exist. '+
-      'Export a backup and reconcile them before extracting again.'
+  for(const g of countryGroups){
+    const matches=f.countries.filter(c=>
+      c.country.trim().toUpperCase()===g.label.toUpperCase()
     );
+    if(matches.length>1){
+      throw Error(
+        'Duplicate rows exist for "'+g.label+'". '+
+        'Export a backup and reconcile them before extracting again.'
+      );
+    }
   }
 
-  if(!existing.length && f.countries.length>=40){
+  const newRowsNeeded=countryGroups.filter(g=>
+    !f.countries.some(c=>c.country.trim().toUpperCase()===g.label.toUpperCase())
+  ).length;
+  if(f.countries.length-legacyRows.length+newRowsNeeded>40){
     throw Error('Maximum 40 country records.');
   }
 
   const preview=[
-    'Extract accepted HSBC income and withholding?',
+    'Extract accepted HSBC income & withholding BY COUNTRY?',
     '',
-    ...extracted.accounts.map(a=>
-      'HSBC '+a.account+'\n'+
-      '  Selected payments: '+a.payments+'\n'+
-      '  Gross income CAD: '+a.income.toFixed(2)+'\n'+
-      '  Recorded withholding CAD: '+a.recordedTax.toFixed(2)+'\n'+
-      '  Unresolved withholding payments: '+a.unresolved+'\n'+
-      '  Configured-zero payments: '+a.configuredZeros+'\n'+
-      '  Withholding review flags: '+a.reviewFlags+'\n'+
-      '  Standalone tax records excluded: '+a.standalone
-    ),
+    ...countryGroups.map(g=>{
+      const syms=g.symbols.length<=6 ? g.symbols.join(', ') : g.symbols.slice(0,6).join(', ')+' (+'+(g.symbols.length-6)+' more)';
+      return g.label+(syms?' ['+syms+']':'')+'\n'+
+        '  Payments: '+g.payments+
+        ' | Gross CAD: '+g.income.toFixed(2)+
+        ' | Withholding CAD: '+g.recordedTax.toFixed(2)+
+        (g.unresolved?' (UNRESOLVED: '+g.unresolved+' — tax left BLANK)':'');
+    }),
     '',
     'TOTAL gross income CAD: '+extracted.income.toFixed(2),
     'TOTAL recorded withholding CAD: '+extracted.recordedTax.toFixed(2),
-    extracted.unresolved
-      ? 'Some withholding is unresolved. The worksheet tax field will be BLANK.'
-      : 'The worksheet tax field will receive the extracted withholding total.',
     '',
-    existing.length
-      ? 'This REPLACES the existing HSBC extraction row, including any manual tax amount.'
-      : 'This creates a source-review row, not a verified country allocation.',
-    'The 20(11)/20(12) deduction fields will be reset to unanswered.',
-    'Review country allocation, eligibility, FX and overlap with T5/T3 slips.',
+    legacyRows.length
+      ? 'The old combined "'+legacyLabel+'" row will be REMOVED to avoid double counting.'
+      : 'Each country row is kept separate (existing manual/IBKR rows are not overwritten).',
+    'Country labels are inferred from Stock_list shareType / symbol / currency — verify each row\'s actual treaty country (especially H-shares vs Hong Kong vs US).',
+    '20(11)/20(12) fields on extracted HSBC rows will be reset to unanswered.',
     'No T1 lines or server draft will be saved by this action.'
   ].join('\n');
 
@@ -2711,16 +2803,23 @@ if(a==='extract-hsbc'){
   const next=JSON.parse(JSON.stringify(draft));
   next.foreignTax=next.foreignTax||freshForeign25();
 
-  const row=upsertForeignCountry(
-    next.foreignTax,
-    label,
-    extracted.income,
-    extracted.tax,
-    extracted.reference
-  );
+  if(legacyRows.length){
+    next.foreignTax.countries=next.foreignTax.countries.filter(c=>
+      c.country.trim().toUpperCase()!==legacyLabel.toUpperCase()
+    );
+  }
 
-  row.d11=null;
-  row.d12=null;
+  for(const g of countryGroups){
+    const row=upsertForeignCountry(
+      next.foreignTax,
+      g.label,
+      g.income,
+      g.tax,
+      g.reference
+    );
+    row.d11=null;
+    row.d12=null;
+  }
 
   next.foreignTax.scope=false;
   next.foreignTax.reviewed=false;
@@ -2729,15 +2828,13 @@ if(a==='extract-hsbc'){
   draft=next;
   touch();
 
-  message=extracted.unresolved
-    ? 'HSBC income extracted. Recorded withholding subtotal CAD '+
-      extracted.recordedTax.toFixed(2)+
-      '; '+extracted.unresolved+
-      ' selected payments have unresolved withholding. '+
-      'The tax field remains blank. Review the source records.'
-    : 'HSBC income and withholding extracted from accepted payments. '+
-      'Review country allocation, tax eligibility and deduction choices, '+
-      'then save the draft explicitly.';
+  const summaryParts=countryGroups.map(g=>
+    g.label+': CAD '+g.income.toFixed(2)+
+    (g.unresolved?' (tax blank — '+g.unresolved+' unresolved)':' (tax CAD '+g.recordedTax.toFixed(2)+')')
+  );
+  message='HSBC foreign income split into '+countryGroups.length+' country row(s): '+
+    summaryParts.join(' | ')+
+    '. Verify each row\'s treaty country and deduction choices, then save the draft explicitly.';
 
   render();
   return;
