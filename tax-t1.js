@@ -1461,7 +1461,7 @@ async function autoLoadServerDraft(){
 function touch(){dirty=true;}
 function refreshSuggestions(){snapshot=typeof window.getT1InvestmentSnapshot==='function'?window.getT1InvestmentSnapshot():null;candidates=investmentCandidates(snapshot,draft);}
 function warnings(){const out=[];out.push(...benefitsSummary(draft).blockers);if(draft.schedule3)out.push(...scheduleSummary(draft,snapshot).blockers);const emp=employmentSummary(draft);out.push(...emp.blockers);if((draft.dispositions||[]).length){const cap=dispositionSummary(draft,snapshot);out.push(...cap.blockers);if(cap.rows.some(x=>x.record.classification==='INCOME'))out.push('T5008 income-account transactions require separate reporting and are excluded from capital subtotals.');}if((draft.slips||[]).length||draft.contributions.some(c=>c.included)){const x=investmentSummary(draft,candidates,!!snapshot);out.push(...x.blockers);out.push(...x.notices);for(const c of ['12000','12100'])if(Number.isFinite(draft.lines[c]?.amount)&&Math.abs(draft.lines[c].amount-x.totals[c])>.005)out.push('Line '+c+' differs from the proposed investment summary; review/apply or document the independently supported amount. No overwrite was made.');}if(!draft.profileConfirmed||!draft.provinceConfirmed||!draft.province)out.push('Confirm taxpayer, province and residency profile.');if(draft.year!==2025)out.push('Verify all lines against this year’s return. Only the listed ordinary Schedule 3 calculation is enabled for supported years; other tax/credit calculations remain manual.');if(!draft.otherLinesReviewed)out.push('Review other applicable T1 lines/schedules; the listed lines are not the complete return.');if(snapshot?.capitalError)out.push('Existing capital calculation error: '+snapshot.capitalError);if(snapshot?.dividendError)out.push('Existing dividend calculation error: '+snapshot.dividendError);const missing=LINES.filter(([c])=>!['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot)));if(missing.length)out.push(missing.length+' listed lines are unanswered, unconfirmed or need re-review.');if(staleComponents(draft,candidates,!!snapshot).length)out.push('An accepted HSBC component changed or cannot currently be checked. Refresh/review it.');for(const c of ['12700','43500','48200','48400','48500'])if((draft.lines[c]?.amount??0)<0)out.push('Line '+c+' requires a non-negative amount; review the supporting calculation.');const f=refundSuggestions(draft);if(f&&['48400','48500'].some(c=>draft.lines[c]?.amount!==null&&Math.abs(draft.lines[c].amount-f[c])>.005))out.push('Entered refund/balance differs from confirmed payable/credits arithmetic.');return out;}
-function helper(code){return ({'12000':'Canadian taxable dividend amount, not cash received. Foreign dividends do not go here.','12100':'Include all relevant interest and foreign investment income. HSBC candidates need income-character verification. Do not duplicate IBKR slip amounts.','12600':'Net amount from the rental schedule, not gross rent.','12700':'Use the Schedule 3 tab to review selected dispositions and slip gains, current-year losses and the supported inclusion rate. Prior-year net capital loss claims remain separate at 25300. Special cases require external schedules.','15000':'Review the live arithmetic below the amount, include any unlisted income in the supporting total-income panel, and explicitly apply the reviewed complete total.','22100':'Enter eligible expenses from supporting records; no automatic fee deduction is made.','22215':'Use the applicable CPP/QPP schedule; not the entire CPP contribution.','23600':'Use the complete net-income calculation, including applicable deductions/repayments not shown here.','25300':'Enter the supported claim, not your entire loss carryforward balance.','26000':'Auto-calculated as Line 23600 − (24900 + 25000 + 25300), floored at $0. Verify no other unmodelled deductions (e.g. 24400, 25400, 25600) apply before confirming.','30000':(()=>{const b=typeof draft!=='undefined'?get30000BpaForYear(draft.year,draft.lines?.['23600']?.amount||0):null;return 'Year- and income-dependent basic personal amount'+(b?' ('+draft.year+' range from Tax Parameters: $'+b.bpaMin.toLocaleString('en-CA')+'–$'+b.bpaMax.toLocaleString('en-CA')+')':' (enter token / press Load tax parameters for '+draft.year+')')+'.';})(),'31260':(()=>{const m=typeof draft!=='undefined'?get31260MaxForYear(draft.year):null;return 'Year-dependent Canada employment amount'+(m?' ('+draft.year+' max from Tax Parameters: $'+m.toLocaleString('en-CA')+')':' (press Load/Refresh tax parameters for '+draft.year+')')+'; claim the lesser of the annual maximum and lines 10100 + 10400.';})(),'33200':'Use the applicable medical-expense worksheet and thresholds.','34900':'Use the Schedule 9 calculator to compute the federal donations tax credit (75% of net income limit; lowest rate on first $200, 29%/33% on excess). Enter the credit amount on Line 34900; AB428 uses the eligible donation amount separately.','35000':'This is not a straight sum of personal/expense face amounts. Enter the schedule/software result.','40425':'Canadian dividend tax credit from the applicable slip/schedule.','40500':'Use the allowable foreign-tax-credit calculation, not simply total withholding.','41500':'Verify this line’s applicability and label for the selected year.','42000':'Enter the federal-tax schedule/software result. No bracket engine is included.','42800':'Use the AB428 calculator below to compute Alberta tax, non-refundable credits, dividend tax credit (8.12% / 2.18%), donations (60% / 21%), and T2036 foreign tax credit — or enter the result from your tax software.','43500':'Enter total payable from the complete return, not only federal plus provincial tax.','43700':'Canadian income tax deducted; do not insert foreign dividend withholding.','48200':'Total credits from the complete return; includes payments/credits beyond the lines shown here.'})[code]||'Enter the applicable amount from the tax slip, supporting schedule or tax software. Zero / not applicable must be explicitly confirmed.';}
+function helper(code){return ({'12000':'Canadian taxable dividend amount, not cash received. Foreign dividends do not go here.','12100':'Include all relevant interest and foreign investment income. HSBC candidates need income-character verification. Do not duplicate IBKR slip amounts.','12600':'Net amount from the rental schedule, not gross rent.','12700':'Use the Schedule 3 tab to review selected dispositions and slip gains, current-year losses and the supported inclusion rate. Prior-year net capital loss claims remain separate at 25300. Special cases require external schedules.','15000':'Review the live arithmetic below the amount, include any unlisted income in the supporting total-income panel, and explicitly apply the reviewed complete total.','22100':'Enter eligible expenses from supporting records; no automatic fee deduction is made.','22215':'Use the applicable CPP/QPP schedule; not the entire CPP contribution.','23600':'Use the complete net-income calculation, including applicable deductions/repayments not shown here.','25300':'Enter the supported claim, not your entire loss carryforward balance.','26000':'Auto-calculated as Line 23600 − (24900 + 25000 + 25300), floored at $0. Verify no other unmodelled deductions (e.g. 24400, 25400, 25600) apply before confirming.','30000':(()=>{const b=typeof draft!=='undefined'?get30000BpaForYear(draft.year,draft.lines?.['23600']?.amount||0):null;return 'Year- and income-dependent basic personal amount'+(b?' ('+draft.year+' range from Tax Parameters: $'+b.bpaMin.toLocaleString('en-CA')+'–$'+b.bpaMax.toLocaleString('en-CA')+')':' (enter token / press Load tax parameters for '+draft.year+')')+'.';})(),'31260':(()=>{const m=typeof draft!=='undefined'?get31260MaxForYear(draft.year):null;return 'Year-dependent Canada employment amount'+(m?' ('+draft.year+' max from Tax Parameters: $'+m.toLocaleString('en-CA')+')':' (press Load/Refresh tax parameters for '+draft.year+')')+'; claim the lesser of the annual maximum and lines 10100 + 10400.';})(),'33200':'Use the applicable medical-expense worksheet and thresholds.','34900':'Use the Schedule 9 calculator to compute the federal donations tax credit (75% of net income limit; lowest rate on first $200, 29%/33% on excess). Enter the credit amount on Line 34900; AB428 uses the eligible donation amount separately.','35000':'Auto-calculated from Step 4 personal amounts (30000–33200) × lowest federal rate + Line 34900 (Schedule 9 donations credit). Verify against your official return/software.','40425':'Canadian dividend tax credit from the applicable slip/schedule.','40500':'Use the allowable foreign-tax-credit calculation, not simply total withholding.','41500':'Verify this line’s applicability and label for the selected year.','42000':'Auto-calculated as federal bracket tax on Line 26000 − 35000 − 40425 (floored at $0) − 40500 (floored at $0). Verify against your official return/software.','42800':'Use the AB428 calculator below to compute Alberta tax, non-refundable credits, dividend tax credit (8.12% / 2.18%), donations (60% / 21%), and T2036 foreign tax credit — or enter the result from your tax software.','43500':'Auto-calculated as Line 42000 (net federal tax) + Line 42800 (provincial tax). Verify no extra repayments/CPP self-employment amounts apply.','43700':'Canadian income tax deducted; do not insert foreign dividend withholding.','48200':'Total credits from the complete return; includes payments/credits beyond the lines shown here.'})[code]||'Enter the applicable amount from the tax slip, supporting schedule or tax software. Zero / not applicable must be explicitly confirmed.';}
 function statusBadge(s){
  const cls=s==='CONFIRMED'?'confirmed':s==='NA'?'na':s==='ENTERED'?'entered':s==='NEEDS_REVIEW'?'review':'unanswered';
  const label=s==='NA'?'ZERO / N/A':s.replace(/_/g,' ');
@@ -1527,7 +1527,108 @@ function line26000Details_(){
  return `<small style="display:block;margin-top:.2rem">Calc: 23600 (${fmt(calc.net)}) − 24900 (${fmt(calc.d24900)}) − 25000 (${fmt(calc.d25000)}) − 25300 (${fmt(calc.d25300)}) = <strong>$${fmt(calc.taxable)}</strong>${calc.missing.length?' · confirm/zero '+calc.missing.join(', '):''}</small>`;
 }
 
+const STEP5_NRC_LINES=['30000','30300','30800','31200','31260','32300','32400','32600','33200'];
+
+function computeStep5ForDraft_(d){
+ if(!d||!d.lines)return null;
+ const round2=v=>Math.round((Number(v)||0)*100)/100;
+ const lineAmt=c=>Number(d.lines?.[c]?.amount)||0;
+ const hasFed=!!(taxParams&&Number(taxParams.year)===Number(d.year)&&taxParams.federal);
+ const fed=hasFed?taxParams.federal:null;
+ const creditRate=fed&&Number(fed.creditRate)>0?Number(fed.creditRate):(d.year===2025?0.145:d.year>=2026?0.14:0.15);
+
+ // 35000: Federal non-refundable tax credits
+ const nrcBase=round2(STEP5_NRC_LINES.reduce((s,c)=>s+Math.max(0,lineAmt(c)),0));
+ const don34900=Math.max(0,lineAmt('34900'));
+ const calc35000=round2(nrcBase*creditRate+don34900);
+
+ // 42000: Net federal tax
+ const taxable26000=Math.max(0,lineAmt('26000'));
+ let fedBracketTax=null,tax42900=null,calc42000=null;
+ if(fed&&Array.isArray(fed.brackets)){
+  const caps=fed.brackets.map(([cap,rate])=>[cap===null?Infinity:Number(cap),Number(rate)]);
+  fedBracketTax=round2(provisionalTaxFromBrackets(taxable26000,caps));
+  const use35000=d.lines?.['35000']?.amount!==null&&d.lines?.['35000']?.amount!==undefined&&d.lines?.['35000']?.amount!==''
+   ? Number(d.lines['35000'].amount)
+   : calc35000;
+  const div40425=Math.max(0,lineAmt('40425'));
+  const ftc40500=Math.max(0,lineAmt('40500'));
+  tax42900=round2(Math.max(0,fedBracketTax-use35000-div40425));
+  calc42000=round2(Math.max(0,tax42900-ftc40500));
+ }
+
+ // 42800: Alberta AB428 (when province is AB and taxParams.alberta is loaded)
+ const ab=d.province==='AB'?ab428Compute_(d):{ready:false};
+ const calc42800=ab.ready?ab.final42800:null;
+
+ // 43500: Total payable = 42000 + 42800
+ const use42000=calc42000!==null?calc42000:(d.lines?.['42000']?.amount!==null&&d.lines?.['42000']?.amount!==''?Number(d.lines['42000'].amount):null);
+ const use42800=calc42800!==null?calc42800:(d.lines?.['42800']?.amount!==null&&d.lines?.['42800']?.amount!==''?Number(d.lines['42800'].amount):null);
+ const calc43500=(use42000!==null&&Number.isFinite(use42000)&&use42800!==null&&Number.isFinite(use42800))
+  ? round2(Math.max(0,use42000)+Math.max(0,use42800))
+  : null;
+
+ return {hasFed,creditRate,nrcBase,don34900,calc35000,taxable26000,fedBracketTax,tax42900,calc42000,calc42800,calc43500};
+}
+
+function applyStep5Prefill(d,forceOverwrite=false){
+ const s5=computeStep5ForDraft_(d);
+ if(!s5)return false;
+ let changed=false;
+ const setAuto=(code,amount,source,note)=>{
+  if(amount===null||!Number.isFinite(amount))return;
+  const cur=d.lines[code]||emptyLine();
+  if(!forceOverwrite){
+   const isAuto=typeof cur.source==='string'&&cur.source.indexOf('Auto-calculated (')===0;
+   const isBlank=cur.amount===null||cur.amount===undefined||cur.amount===''||(Number(cur.amount)===0&&cur.status==='UNANSWERED');
+   if(!isBlank&&!isAuto)return;
+   if(cur.status==='CONFIRMED'||cur.status==='NA')return;
+  }
+  if(cur.amount===amount&&cur.source===source&&cur.status==='ENTERED'&&cur.note===note)return;
+  d.lines[code]={...emptyLine(),...cur,amount,status:'ENTERED',basisHash:'',componentHash:'',source,note};
+  changed=true;
+ };
+ if(s5.hasFed){
+  setAuto('35000',s5.calc35000,'Auto-calculated (Step 4 × '+(s5.creditRate*100).toFixed(2)+'% + 34900)','Base $'+fmt(s5.nrcBase)+' × '+(s5.creditRate*100).toFixed(2)+'% + donations credit $'+fmt(s5.don34900)+' = $'+fmt(s5.calc35000)+'.');
+  if(s5.calc42000!==null){
+   setAuto('42000',s5.calc42000,'Auto-calculated (Fed tax − 35000 − 40425 − 40500)','Bracket tax $'+fmt(s5.fedBracketTax)+' − 35000 − 40425 = L42900 $'+fmt(s5.tax42900)+' − 40500 = $'+fmt(s5.calc42000)+'.');
+  }
+ }
+ if(s5.calc42800!==null){
+  setAuto('42800',s5.calc42800,'Auto-calculated (AB428 worksheet)','Calculated from AB428 brackets, credits, dividends (8.12%/2.18%), donations (60%/21%), and T2036.');
+ }
+ if(s5.calc43500!==null){
+  setAuto('43500',s5.calc43500,'Auto-calculated (42000 + 42800)','Net federal tax (42000) + provincial tax (42800) = $'+fmt(s5.calc43500)+'. Verify no extra repayments apply.');
+ }
+ return changed;
+}
+
+function step5LineDetails_(c){
+ const s5=computeStep5ForDraft_(draft);
+ if(!s5)return '';
+ if(c==='35000')return `<small style="display:block;margin-top:.2rem">Calc: $${fmt(s5.nrcBase)} × ${(s5.creditRate*100).toFixed(2)}% + 34900 ($${fmt(s5.don34900)}) = <strong>$${fmt(s5.calc35000)}</strong></small>`;
+ if(c==='42000'&&s5.calc42000!==null)return `<small style="display:block;margin-top:.2rem">Calc: Fed $${fmt(s5.fedBracketTax)} − 35000 − 40425 = L42900 $${fmt(s5.tax42900)} − 40500 = <strong>$${fmt(s5.calc42000)}</strong></small>`;
+ if(c==='42800'&&s5.calc42800!==null)return `<small style="display:block;margin-top:.2rem">AB428 calc: <strong>$${fmt(s5.calc42800)}</strong></small>`;
+ if(c==='43500'&&s5.calc43500!==null)return `<small style="display:block;margin-top:.2rem">Calc: 42000 + 42800 = <strong>$${fmt(s5.calc43500)}</strong></small>`;
+ return '';
+}
+
+function step5CalcBar_(){
+ const s5=computeStep5ForDraft_(draft);
+ if(!s5||!s5.hasFed){
+  return `<div class="t1-line-filter-bar" style="margin-bottom:.5rem"><span>Load ${draft.year} tax parameters (requires write token) to auto-calculate Lines <strong>35000</strong>, <strong>42000</strong>, <strong>42800</strong>, and <strong>43500</strong>.</span> <button type="button" data-ft25-action="load-tax-params">Load ${draft.year} tax parameters</button></div>`;
+ }
+ return `<div class="t1-line-filter-bar" style="margin-bottom:.5rem"><span><strong>${draft.year} Auto-calc:</strong> 35000 = <strong>$${fmt(s5.calc35000)}</strong> · 42000 = <strong>${s5.calc42000===null?'—':'$'+fmt(s5.calc42000)}</strong> · 42800 = <strong>${s5.calc42800===null?'—':'$'+fmt(s5.calc42800)}</strong> · 43500 = <strong>${s5.calc43500===null?'—':'$'+fmt(s5.calc43500)}</strong></span> <button type="button" data-action="step5-apply-all">Apply all calculated</button></div>`;
+}
+
 function rowPrefillBtnHtml_(c,l){
+ if(c==='35000'||c==='42000'||c==='42800'||c==='43500'){
+  const s5=computeStep5ForDraft_(draft);
+  const val=s5?(c==='35000'?s5.calc35000:c==='42000'?s5.calc42000:c==='42800'?s5.calc42800:s5.calc43500):null;
+  if(val===null||!Number.isFinite(val))return '';
+  if(l.amount!==null&&Math.abs(Number(l.amount)-val)<=0.005)return '';
+  return ` <button type="button" data-action="prefill-single" data-code="${c}">Use calculated ($${fmt(val)})</button>`;
+ }
  if(c==='26000'){
   const calc=compute26000ForDraft_(draft);
   if(!calc)return '';
@@ -1549,7 +1650,7 @@ function rowPrefillBtnHtml_(c,l){
  }
  return '';
 }
-function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${c==='25300'?'<button type="button" data-action="open-t1436">Open T1436 / 25300 calculator</button>':''}${c==='34900'?'<button type="button" data-action="open-sched9">Open Schedule 9 calculator</button>':''}${c==='42800'?'<button type="button" data-action="open-ab428">Open AB428 calculator</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():c==='26000'?line26000Details_():''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
+function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${c==='25300'?'<button type="button" data-action="open-t1436">Open T1436 / 25300 calculator</button>':''}${c==='34900'?'<button type="button" data-action="open-sched9">Open Schedule 9 calculator</button>':''}${c==='42800'?'<button type="button" data-action="open-ab428">Open AB428 calculator</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():c==='26000'?line26000Details_():['35000','42000','42800','43500'].includes(c)?step5LineDetails_(c):''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
 
 let slipEditor=null,slipEditorDirty=false;
 function freshSlip(type){return {id:'slip:'+Date.now()+':'+Math.random().toString(36).slice(2,9),type,issuer:'',account:'',reference:'',state:'ORIGINAL',replaces:'',included:true,confirmed:false,cadConfirmed:false,ownershipConfirmed:false,otherBoxesReviewed:false,boxes:Object.fromEntries(Object.keys(SLIP_BOXES[type]).map(k=>[k,null])),note:''};}
@@ -3420,7 +3521,7 @@ function nextStepBanner(){
  return `<div class="t1-next-banner t1-next-ready"><strong>Ready for Final Review:</strong> Verify refund/balance (48400/48500), check outstanding items, and save to Google Sheets. <button type="button" data-action="step" data-index="6">Open Final Review</button></div>`;
 }
 
-function render(){if(!host)return;migrateInvestment(draft);apply26000Prefill(draft);apply31260Prefill(draft);apply30000Prefill(draft);ensureTaxParamsForYear(draft.year);const w=warnings(),done=LINES.filter(([c])=>['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
+function render(){if(!host)return;migrateInvestment(draft);apply26000Prefill(draft);apply31260Prefill(draft);apply30000Prefill(draft);applyStep5Prefill(draft);ensureTaxParamsForYear(draft.year);const w=warnings(),done=LINES.filter(([c])=>['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
  const stepBadge=i=>{
   if(i===0)return draft.profileConfirmed&&draft.provinceConfirmed&&draft.province?' ✓':'';
   const rows=LINES.filter(x=>x[2]===i);
@@ -3459,7 +3560,7 @@ function render(){if(!host)return;migrateInvestment(draft);apply26000Prefill(dra
  
  ${draft.step===0?`<div class="t1-profile"><label>Province/territory at year-end<select data-province>${provinces.map(p=>`<option value="${p}" ${p===draft.province?'selected':''}>${p||'Select — not assumed'}</option>`).join('')}</select></label><label><input type="checkbox" data-province-confirmed ${draft.provinceConfirmed?'checked':''}>Province confirmed for this year</label><label>Residency / part-year / other profile notes<textarea data-residency>${esc(draft.residencyNote)}</textarea></label><label><input type="checkbox" data-profile-confirmed ${draft.profileConfirmed?'checked':''}>I have reviewed the taxpayer/year/province and applicable residency facts</label><p>No SIN or account password is required. Earlier years do not inherit 2025 tax rules or province. For 2021, review part-year residency and opening investment basis separately.</p></div>`:''}
  ${draft.step===1?investments():''}
- ${draft.step>0?(()=>{const stepRows=LINES.filter(x=>x[2]===draft.step);const filtered=stepRows.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot)));return `${draft.step===3?step4ParamsBar():''}${lineFilterBar(stepRows)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description / guidance</th><th>Amount CAD</th><th>Status</th><th>Source / note</th></tr></thead><tbody>${filtered.map(row).join('')||'<tr><td colspan="5">No lines match this status filter on this step.</td></tr>'}</tbody></table></div>`;})():''}
+ ${draft.step>0?(()=>{const stepRows=LINES.filter(x=>x[2]===draft.step);const filtered=stepRows.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot)));return `${draft.step===3?step4ParamsBar():draft.step===4?step5CalcBar_():''}${lineFilterBar(stepRows)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description / guidance</th><th>Amount CAD</th><th>Status</th><th>Source / note</th></tr></thead><tbody>${filtered.map(row).join('')||'<tr><td colspan="5">No lines match this status filter on this step.</td></tr>'}</tbody></table></div>`;})():''}
  ${draft.step===2?step2CalculatorsUI():''}${draft.step===6?`<button type="button" data-action="refund">Suggest refund / balance from confirmed 43500 and 48200</button><p>This is arithmetic only, not tax payable calculation. Both totals must come from a complete return or supporting software/schedules.</p><label><input type="checkbox" data-other-reviewed ${draft.otherLinesReviewed?'checked':''}>Other applicable return lines and schedules have been reviewed outside this abbreviated panel</label><label>Other lines / schedule references<textarea data-other-note>${esc(draft.otherLinesNote)}</textarea></label><h3>Outstanding checks</h3><ul>${w.map(x=>`<li>${esc(x)}</li>`).join('')||'<li>Listed worksheet checks complete. This is not a certification that the return is correct or ready to file.</li>'}</ul><details open><summary>All requested T1 lines</summary>${lineFilterBar(LINES)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description</th><th>CAD</th><th>Status</th><th>Source</th></tr></thead><tbody>${LINES.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot))).map(([c,l])=>{const st=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(l)}</td><td>${fmt(draft.lines[c]?.amount)}</td><td>${statusBadge(st)}</td><td>${esc(draft.lines[c]?.source||'')}</td></tr>`;}).join('')||'<tr><td colspan="5">No lines match this status filter.</td></tr>'}</tbody></table></div></details>`:''}<div class="t1-controls"><button type="button" data-action="back" ${draft.step===0?'disabled':''}>Back</button><button type="button" data-action="next" ${draft.step===6?'disabled':''}>Next</button></div>`;
 }
 function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
@@ -3768,7 +3869,8 @@ function init(){
  if(a==='line-filter'){lineFilter=b.dataset.filter||'ALL';render();return;}
  if(a==='refresh-fed-prefill'){delete _federalPrefillInFlight['failed:'+draft.year];message='Refreshing '+draft.year+' CRA parameters…';render();const fed=await ensureFederalPrefillForYear(draft.year,true);if(fed){const c1=apply30000Prefill(draft,false);const c2=apply31260Prefill(draft,false);if(c1||c2)touch();message='CRA '+draft.year+' federal parameters refreshed (30000 BPA max $'+Number(fed.bpa).toLocaleString('en-CA')+', 31260 max $'+Number(fed.employmentAmount).toLocaleString('en-CA')+').';}else{message=_federalPrefillError||'Could not load CRA parameters for '+draft.year+'.';}render();return;}
  if(a==='prefill-30000-31260-step4'){if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const c1=apply30000Prefill(draft,true);const c2=apply31260Prefill(draft,true);if(c1||c2){touch();message='Applied '+draft.year+' CRA prefill: 30000 = $'+fmt(draft.lines['30000'].amount)+', 31260 = $'+fmt(draft.lines['31260'].amount)+' (marked ENTERED).';}else{message='No CRA parameter changes needed for 30000 / 31260.';}render();return;}
- if(a==='prefill-single'){const code=b.dataset.code;if(code==='26000'){const changed=apply26000Prefill(draft,true);if(changed){touch();message='Line 26000 set to calculated taxable income ($'+fmt(draft.lines['26000'].amount)+', marked ENTERED).';}render();return;}if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const changed=code==='30000'?apply30000Prefill(draft,true):code==='31260'?apply31260Prefill(draft,true):false;if(changed){touch();message='Line '+code+' set to '+draft.year+' CRA amount ($'+fmt(draft.lines[code].amount)+', marked ENTERED).';}render();return;}
+ if(a==='step5-apply-all'){const changed=applyStep5Prefill(draft,true);if(changed){touch();message='Applied calculated Step 5 values (35000, 42000, 42800, 43500) as ENTERED. Review and save draft explicitly.';}else{message='Step 5 values already match the calculated amounts.';}render();return;}
+ if(a==='prefill-single'){const code=b.dataset.code;if(['35000','42000','42800','43500'].includes(code)){const s5=computeStep5ForDraft_(draft);const val=s5?(code==='35000'?s5.calc35000:code==='42000'?s5.calc42000:code==='42800'?s5.calc42800:s5.calc43500):null;if(val===null||!Number.isFinite(val))throw Error('Load tax parameters first to calculate Line '+code+'.');draft.lines[code]={...emptyLine(),...(draft.lines[code]||{}),amount:val,status:'ENTERED',source:'Auto-calculated ('+code+')',basisHash:'',componentHash:''};touch();message='Line '+code+' set to calculated amount ($'+fmt(val)+', marked ENTERED).';render();return;}if(code==='26000'){const changed=apply26000Prefill(draft,true);if(changed){touch();message='Line 26000 set to calculated taxable income ($'+fmt(draft.lines['26000'].amount)+', marked ENTERED).';}render();return;}if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const changed=code==='30000'?apply30000Prefill(draft,true):code==='31260'?apply31260Prefill(draft,true):false;if(changed){touch();message='Line '+code+' set to '+draft.year+' CRA amount ($'+fmt(draft.lines[code].amount)+', marked ENTERED).';}render();return;}
  if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','t1436','sched9','foreign','ab428','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
  if(a==='open-sched9'){draft.step=2;step2CalcView='sched9';touch();render();host.querySelector('#sched9-worksheet')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
  if(a==='s9-add'){_sched9Rows.push({label:'',amount:''});render();return;}
