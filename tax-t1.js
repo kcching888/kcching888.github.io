@@ -1401,6 +1401,107 @@ let lineFilter='ALL';
 let step2CalcView='none';
 const ft25OpenSteps=new Set(['A','B','C','D']);
 const TOKEN_STORAGE_PREFIX='t1WriteToken:';
+const FAMILY_STORAGE_KEY='t1FamilyProfiles:v1';
+let familyManagerOpen=false;
+
+function slugifyTaxpayerId(value){
+  return String(value||'')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g,'-')
+    .replace(/^-+|-+$/g,'')
+    .slice(0,64);
+}
+function defaultFamilyProfiles(){
+  return [{id:'patrick',name:'Patrick',relation:'Primary',pureTaxInput:false}];
+}
+function loadFamilyProfiles(){
+  try{
+    const raw=localStorage.getItem(FAMILY_STORAGE_KEY);
+    if(!raw)return defaultFamilyProfiles();
+    const parsed=JSON.parse(raw);
+    if(!Array.isArray(parsed)||!parsed.length)return defaultFamilyProfiles();
+    const clean=[];const seen=new Set();
+    for(const item of parsed){
+      const id=String(item?.id||'').trim().toLowerCase();
+      const name=String(item?.name||'').trim().slice(0,120);
+      if(!(/^[a-z0-9][a-z0-9_-]{0,63}$/).test(id)||!name||seen.has(id))continue;
+      seen.add(id);
+      clean.push({
+        id,
+        name,
+        relation:String(item?.relation||'Family member').trim().slice(0,40)||'Family member',
+        pureTaxInput:Boolean(item?.pureTaxInput)
+      });
+    }
+    if(!seen.has('patrick'))clean.unshift({id:'patrick',name:'Patrick',relation:'Primary',pureTaxInput:false});
+    return clean.length?clean:defaultFamilyProfiles();
+  }catch(e){
+    return defaultFamilyProfiles();
+  }
+}
+let familyProfiles=loadFamilyProfiles();
+function saveFamilyProfiles(){
+  try{localStorage.setItem(FAMILY_STORAGE_KEY,JSON.stringify(familyProfiles));}catch(e){}
+}
+function getMemberProfile(id){
+  const key=String(id||draft.taxpayer.id||'').trim().toLowerCase();
+  return familyProfiles.find(m=>m.id===key)||null;
+}
+function isPureTaxInput(targetDraft=draft){
+  const m=getMemberProfile(targetDraft?.taxpayer?.id);
+  if(m)return Boolean(m.pureTaxInput);
+  return String(targetDraft?.taxpayer?.id||'').trim().toLowerCase()!=='patrick';
+}
+function ensureCurrentMemberInList(){
+  const id=String(draft?.taxpayer?.id||'').trim().toLowerCase();
+  const name=String(draft?.taxpayer?.name||'').trim();
+  if(!id||!name)return;
+  if(!familyProfiles.some(m=>m.id===id)){
+    familyProfiles.push({id,name,relation:'Family member',pureTaxInput:id!=='patrick'});
+    saveFamilyProfiles();
+  }
+}
+function resetHelperRowsForYear(year){
+  _t1436Rows=[{period:String(Math.max(2021,Number(year||draft.year)-1)),amount:''}];
+  _sched9Rows=[{label:'',amount:''}];
+}
+async function switchTaxpayerProfile(id,name,year=draft.year){
+  const cleanId=String(id||'').trim().toLowerCase();
+  const cleanName=String(name||'').trim();
+  const targetYear=Number(year);
+  if(!(/^[a-z0-9][a-z0-9_-]{0,63}$/).test(cleanId)||!cleanName)throw Error('Enter a valid taxpayer ID and display name.');
+  if(!Number.isInteger(targetYear)||targetYear<2021||targetYear>2200)throw Error('Invalid T1 tax year.');
+  if(busy)throw Error('Wait for the current T1 request to finish.');
+  if(slipEditorDirty||dispositionDirty)throw Error('Save or cancel the open slip or transaction editor before switching taxpayer.');
+  if(cleanId===draft.taxpayer.id&&targetYear===draft.year){
+    if(draft.taxpayer.name!==cleanName){
+      draft.taxpayer.name=cleanName;
+      draft.profileConfirmed=false;
+      touch();
+    }
+    ensureCurrentMemberInList();
+    refreshSuggestions();
+    render();
+    return true;
+  }
+  if(!discard())return false;
+  draft=blank(targetYear,cleanId,cleanName);
+  revision=0;
+  dirty=false;
+  slipEditor=null;
+  dispositionEditor=null;
+  slipEditorDirty=false;
+  dispositionDirty=false;
+  autoLoadAttempted=false;
+  resetHelperRowsForYear(targetYear);
+  ensureCurrentMemberInList();
+  refreshSuggestions();
+  message='Opened '+cleanName+' ('+targetYear+') draft.'+(isPureTaxInput(draft)?' Pure tax-input mode (portfolio extraction off).':'');
+  render();
+  if(token&&backendUrl())await autoLoadServerDraft();
+  return true;
+}
 
 function backendUrl(){
   return snapshot?.url||localStorage.getItem('ibkr_gas_url')||'';
@@ -1459,7 +1560,16 @@ async function autoLoadServerDraft(){
   }
 }
 function touch(){dirty=true;}
-function refreshSuggestions(){snapshot=typeof window.getT1InvestmentSnapshot==='function'?window.getT1InvestmentSnapshot():null;candidates=investmentCandidates(snapshot,draft);}
+function refreshSuggestions(){
+  const rawSnap=typeof window.getT1InvestmentSnapshot==='function'?window.getT1InvestmentSnapshot():null;
+  if(isPureTaxInput(draft)){
+    snapshot=rawSnap?{url:rawSnap.url,dividendRows:[],capitalSales:[],capitalError:'',dividendError:'',records:[]}:null;
+    candidates=[];
+    return;
+  }
+  snapshot=rawSnap;
+  candidates=investmentCandidates(snapshot,draft);
+}
 function warnings(){const out=[];out.push(...benefitsSummary(draft).blockers);if(draft.schedule3)out.push(...scheduleSummary(draft,snapshot).blockers);const emp=employmentSummary(draft);out.push(...emp.blockers);if((draft.dispositions||[]).length){const cap=dispositionSummary(draft,snapshot);out.push(...cap.blockers);if(cap.rows.some(x=>x.record.classification==='INCOME'))out.push('T5008 income-account transactions require separate reporting and are excluded from capital subtotals.');}if((draft.slips||[]).length||draft.contributions.some(c=>c.included)){const x=investmentSummary(draft,candidates,!!snapshot);out.push(...x.blockers);out.push(...x.notices);for(const c of ['12000','12100'])if(Number.isFinite(draft.lines[c]?.amount)&&Math.abs(draft.lines[c].amount-x.totals[c])>.005)out.push('Line '+c+' differs from the proposed investment summary; review/apply or document the independently supported amount. No overwrite was made.');}if(!draft.profileConfirmed||!draft.provinceConfirmed||!draft.province)out.push('Confirm taxpayer, province and residency profile.');if(draft.year!==2025)out.push('Verify all lines against this year’s return. Only the listed ordinary Schedule 3 calculation is enabled for supported years; other tax/credit calculations remain manual.');if(!draft.otherLinesReviewed)out.push('Review other applicable T1 lines/schedules; the listed lines are not the complete return.');if(snapshot?.capitalError)out.push('Existing capital calculation error: '+snapshot.capitalError);if(snapshot?.dividendError)out.push('Existing dividend calculation error: '+snapshot.dividendError);const missing=LINES.filter(([c])=>!['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot)));if(missing.length)out.push(missing.length+' listed lines are unanswered, unconfirmed or need re-review.');if(staleComponents(draft,candidates,!!snapshot).length)out.push('An accepted HSBC component changed or cannot currently be checked. Refresh/review it.');for(const c of ['12700','43500','48200','48400','48500'])if((draft.lines[c]?.amount??0)<0)out.push('Line '+c+' requires a non-negative amount; review the supporting calculation.');const f=refundSuggestions(draft);if(f&&['48400','48500'].some(c=>draft.lines[c]?.amount!==null&&Math.abs(draft.lines[c].amount-f[c])>.005))out.push('Entered refund/balance differs from confirmed payable/credits arithmetic.');return out;}
 function helper(code){return ({'12000':'Canadian taxable dividend amount, not cash received. Foreign dividends do not go here.','12100':'Include all relevant interest and foreign investment income. HSBC candidates need income-character verification. Do not duplicate IBKR slip amounts.','12600':'Net amount from the rental schedule, not gross rent.','12700':'Use the Schedule 3 tab to review selected dispositions and slip gains, current-year losses and the supported inclusion rate. Prior-year net capital loss claims remain separate at 25300. Special cases require external schedules.','15000':'Review the live arithmetic below the amount, include any unlisted income in the supporting total-income panel, and explicitly apply the reviewed complete total.','22100':'Enter eligible expenses from supporting records; no automatic fee deduction is made.','22215':'Use the applicable CPP/QPP schedule; not the entire CPP contribution.','23600':'Use the complete net-income calculation, including applicable deductions/repayments not shown here.','25300':'Enter the supported claim, not your entire loss carryforward balance.','26000':'Auto-calculated as Line 23600 − (24900 + 25000 + 25300), floored at $0. Verify no other unmodelled deductions (e.g. 24400, 25400, 25600) apply before confirming.','30000':(()=>{const b=typeof draft!=='undefined'?get30000BpaForYear(draft.year,draft.lines?.['23600']?.amount||0):null;return 'Year- and income-dependent basic personal amount'+(b?' ('+draft.year+' range from Tax Parameters: $'+b.bpaMin.toLocaleString('en-CA')+'–$'+b.bpaMax.toLocaleString('en-CA')+')':' (enter token / press Load tax parameters for '+draft.year+')')+'.';})(),'31260':(()=>{const m=typeof draft!=='undefined'?get31260MaxForYear(draft.year):null;return 'Year-dependent Canada employment amount'+(m?' ('+draft.year+' max from Tax Parameters: $'+m.toLocaleString('en-CA')+')':' (press Load/Refresh tax parameters for '+draft.year+')')+'; claim the lesser of the annual maximum and lines 10100 + 10400.';})(),'33200':'Use the applicable medical-expense worksheet and thresholds.','34900':'Use the Schedule 9 calculator to compute the federal donations tax credit (75% of net income limit; lowest rate on first $200, 29%/33% on excess). Enter the credit amount on Line 34900; AB428 uses the eligible donation amount separately.','35000':'Auto-calculated from Step 4 personal amounts (30000–33200) × lowest federal rate + Line 34900 (Schedule 9 donations credit). Verify against your official return/software.','40425':'Canadian dividend tax credit from the applicable slip/schedule.','40500':'Use the allowable foreign-tax-credit calculation, not simply total withholding.','41500':'Verify this line’s applicability and label for the selected year.','42000':'Auto-calculated as federal bracket tax on Line 26000 − 35000 − 40425 (floored at $0) − 40500 (floored at $0). Verify against your official return/software.','42800':'Use the AB428 calculator below to compute Alberta tax, non-refundable credits, dividend tax credit (8.12% / 2.18%), donations (60% / 21%), and T2036 foreign tax credit — or enter the result from your tax software.','43500':'Auto-calculated as Line 42000 (net federal tax) + Line 42800 (provincial tax). Verify no extra repayments/CPP self-employment amounts apply.','43700':'Canadian income tax deducted; do not insert foreign dividend withholding.','48200':'Auto-calculated as 43700 + 44800 + 45200 + 45300 + 47600. Verify no other refundable credits or payments apply before confirming.'})[code]||'Enter the applicable amount from the tax slip, supporting schedule or tax software. Zero / not applicable must be explicitly confirmed.';}
 function statusBadge(s){
@@ -2831,7 +2941,7 @@ function foreign25UI(){
    <div class="t1-controls">
     <button type="button" data-ft25-action="extract-rental">Use reviewed T776 foreign rent &amp; tax</button>
     <button type="button" data-ft25-action="extract-slips">Use included T5/T3 foreign income &amp; tax</button>
-    <button type="button" data-ft25-action="extract-hsbc">Use accepted HSBC income &amp; withholding</button>
+    ${isPureTaxInput(draft)?'':`<button type="button" data-ft25-action="extract-hsbc">Use accepted HSBC income &amp; withholding</button>`}
     <button type="button" data-ft25-action="fill-zero-deductions">Set blank 20(11)/20(12) to 0</button>
     <button type="button" data-ft25-action="add">+ Add country</button>
    </div>
@@ -3444,7 +3554,12 @@ function slipTab(type){
  return `<button type="button" data-inv-action="add-slip" data-type="${type}">Add ${type} slip</button><p>${type==='T4E'?'Line 11900 uses box 14 minus box 18. Boxes 15/17/33/36/37 are not added again. Box 30 is separate deduction support; box 7 is a percentage, not CAD.':type==='T4'?'Box 14 includes commissions/benefits reported within it; do not add boxes 40/42 again. CPP/QPP and EI fields are supporting inputs, not automatic final credit/deduction claims.':'Use taxable Canadian dividend boxes directly; do not gross up again.'} Store amended slips as replacement amounts, not differences. Confirming a slip means its blank supported boxes are not applicable, and its entered amounts belong to this taxpayer/year in CAD. Conditional and unmapped boxes require separate treatment.</p><div class="t1-scroll"><table><thead><tr><th>Include</th><th>Issuer / account / reference</th><th>Version</th><th>Status</th><th>Action</th></tr></thead><tbody>${items.map(({slip:t,index})=>`<tr><td><input type="checkbox" data-inv-include="${index}" ${t.included?'checked':''} ${t.state==='CANCELLED'?'disabled':''} aria-label="Include ${esc(slipLabel(t))}"></td><td>${esc(slipLabel(t))}</td><td>${esc(t.state)}${t.replaces?'<small>Replaces '+esc(all.find(s=>s.id===t.replaces)?.reference||t.replaces)+'</small>':''}</td><td>${active.has(t.id)?(slipIssues(t).length?'Needs review: '+esc(slipIssues(t).join('; ')):'Included — confirmed'):(t.included?'Superseded / cancelled':'Excluded')}</td><td><button type="button" data-inv-action="edit-slip" data-index="${index}">Edit</button> <button type="button" data-inv-action="remove-slip" data-index="${index}">Remove</button></td></tr>`).join('')||'<tr><td colspan="5">No slips entered.</td></tr>'}</tbody></table></div>${slipEditor&&slipEditor.type===type?slipEditorUI():''}${type==='T3'?t3OtherIncomeTab():''}`;
 }
 function slipEditorUI(){const e=slipEditor;return `<fieldset><legend>${esc(e.type)} slip entry — ${esc(draft.taxpayer.name)} / ${draft.year}</legend><div class="t1-controls">${[['issuer','Issuer *'],['account','Account / statement reference'],['reference','Unique slip reference']].map(([k,label])=>`<label>${label}<input data-inv-field="${k}" value="${esc(e[k])}" maxlength="300"></label>`).join('')}<label>Version<select data-inv-field="state">${['ORIGINAL','AMENDED','CANCELLED'].map(v=>`<option ${e.state===v?'selected':''}>${v}</option>`).join('')}</select></label><label>Earlier slip replaced (amended only)<select data-inv-field="replaces"><option value="">None</option>${draft.slips.filter(s=>s.type===e.type&&s.id!==e.id).map(s=>`<option value="${esc(s.id)}" ${e.replaces===s.id?'selected':''}>${esc(slipLabel(s))}</option>`).join('')}</select></label></div><div class="t1-scroll"><table><thead><tr><th>Box</th><th>Meaning / destination</th><th>${e.type==='T4E'?'CAD amount / box 7 %':'CAD amount'}</th></tr></thead><tbody>${Object.entries(SLIP_BOXES[e.type]).sort(([a],[b])=>a.localeCompare(b,undefined,{numeric:true})).map(([k,label])=>`<tr><td>${k}</td><td>${esc(label)}</td><td><input data-inv-box="${k}" inputmode="decimal" value="${esc(e.boxes[k]??'')}" placeholder="Not entered / not applicable" aria-label="${e.type} box ${k}"></td></tr>`).join('')}</tbody></table></div>${[['included','Include this slip (unless superseded/cancelled)'],['cadConfirmed','Amounts are CAD; any required conversion has been checked and is not applied twice'],['ownershipConfirmed','This slip belongs to the selected taxpayer/year and amounts are their supported share'],['otherBoxesReviewed','Conditional/unmapped boxes are handled separately; they are not part of these proposed totals'],['confirmed','Reviewed: supported boxes are complete; blank supported boxes are not applicable']].map(([k,label])=>`<label><input type="checkbox" data-inv-field="${k}" ${e[k]?'checked':''}> ${esc(e.type==='T4E'&&k==='otherBoxesReviewed'?'Repayment chart, tuition and province-specific items reviewed separately; included boxes are not counted twice':label)}</label>`).join('')}<label>Evidence / notes<textarea data-inv-field="note" maxlength="6000">${esc(e.note)}</textarea></label><button type="button" data-inv-action="save-slip">Save slip to draft</button><button type="button" data-inv-action="cancel-slip">Cancel editing</button><p>Save slip updates only the in-memory draft. Use “Save draft to Sheets” to persist it. Amending a slip excludes the replaced record while retaining it for reference.</p></fieldset>`;}
-function hsbcTab(){return `<p>Accepted HSBC foreign investment income is a named component of line 12100, separate from entered T5/T3 slips. Select the relevant payments, then accept the subtotal. Registered accounts and accounts not explicitly assigned to this taxpayer are not suggested. Gross CAD is used, not net dividend cash.</p>${candidates.map((g,i)=>{const c=draft.contributions.find(c=>c.id===g.id);return `<details open><summary>HSBC / ${esc(g.account)} — candidate gross ${fmt(g.amount)} CAD${g.missing?' · '+g.missing+' missing CAD amount(s) excluded':''}</summary><label><input type="checkbox" data-inv-hsbc-all="${i}"> Select all eligible rows in this account</label><div class="t1-scroll"><table><thead><tr><th>Include</th><th>Date</th><th>Symbol</th><th>Classification — verify</th><th>Gross CAD</th></tr></thead><tbody>${g.rows.map((r,j)=>{const allowed=hsbcRowAllowed(r),checked=c?.rowKeys?c.rowKeys.includes(rowKey(r,j)):allowed;return `<tr><td><input type="checkbox" data-inv-hsbc-row="${i}" data-row-index="${j}" ${allowed?'':'disabled'} ${allowed&&checked?'checked':''} aria-label="Select ${esc(r.date+' '+r.symbol)}"></td><td>${esc(r.date)}</td><td>${esc(r.symbol)}</td><td>${esc(r.classification)}</td><td>${fmt(r.grossCad)}</td></tr>`;}).join('')}</tbody></table></div><button type="button" data-inv-action="accept-hsbc" data-index="${i}" ${snapshot?.dividendError?'disabled':''}>Use/update selected HSBC component</button></details>`;}).join('')||'<p>No eligible HSBC accounts loaded. Refresh suggestions and verify account settings; this does not establish zero income.</p>'}<p>Known return-of-capital/capital-gain classifications and missing amounts cannot be selected. Other fund distributions still require your classification decision. The current dividend snapshot does not include HSBC interest: add verified HSBC interest in Other Income instead of assuming it is zero.</p>${componentTable('HSBC')}`;}
+function hsbcTab(){
+ if(isPureTaxInput(draft)){
+  return `<div class="t1-pure-note"><strong>Pure tax-input mode (${esc(draft.taxpayer.name)}):</strong> Portfolio auto-extraction is disabled for this family member. Enter all foreign dividends, bank interest, and other income directly under <em>T5 Slips</em>, <em>T3 Slips</em>, or <em>Other Income</em>.</div>${componentTable('HSBC')}`;
+ }
+ return `<p>Accepted HSBC foreign investment income is a named component of line 12100, separate from entered T5/T3 slips. Select the relevant payments, then accept the subtotal. Registered accounts and accounts not explicitly assigned to this taxpayer are not suggested. Gross CAD is used, not net dividend cash.</p>${candidates.map((g,i)=>{const c=draft.contributions.find(c=>c.id===g.id);return `<details open><summary>HSBC / ${esc(g.account)} — candidate gross ${fmt(g.amount)} CAD${g.missing?' · '+g.missing+' missing CAD amount(s) excluded':''}</summary><label><input type="checkbox" data-inv-hsbc-all="${i}"> Select all eligible rows in this account</label><div class="t1-scroll"><table><thead><tr><th>Include</th><th>Date</th><th>Symbol</th><th>Classification — verify</th><th>Gross CAD</th></tr></thead><tbody>${g.rows.map((r,j)=>{const allowed=hsbcRowAllowed(r),checked=c?.rowKeys?c.rowKeys.includes(rowKey(r,j)):allowed;return `<tr><td><input type="checkbox" data-inv-hsbc-row="${i}" data-row-index="${j}" ${allowed?'':'disabled'} ${allowed&&checked?'checked':''} aria-label="Select ${esc(r.date+' '+r.symbol)}"></td><td>${esc(r.date)}</td><td>${esc(r.symbol)}</td><td>${esc(r.classification)}</td><td>${fmt(r.grossCad)}</td></tr>`;}).join('')}</tbody></table></div><button type="button" data-inv-action="accept-hsbc" data-index="${i}" ${snapshot?.dividendError?'disabled':''}>Use/update selected HSBC component</button></details>`;}).join('')||'<p>No eligible HSBC accounts loaded. Refresh suggestions and verify account settings; this does not establish zero income.</p>'}<p>Known return-of-capital/capital-gain classifications and missing amounts cannot be selected. Other fund distributions still require your classification decision. The current dividend snapshot does not include HSBC interest: add verified HSBC interest in Other Income instead of assuming it is zero.</p>${componentTable('HSBC')}`;
+}
 function componentTable(kind){const rows=draft.contributions.map((c,index)=>({c,index})).filter(x=>x.c.kind===kind);return `<div class="t1-scroll"><table><thead><tr><th>Include</th><th>Component</th><th>T1 line</th><th>CAD</th><th>State</th><th>Action</th></tr></thead><tbody>${rows.map(({c,index})=>`<tr><td><input type="checkbox" data-inv-component-include="${index}" ${c.included?'checked':''} aria-label="Include ${esc(c.label)}"></td><td>${esc(c.label)}</td><td>${esc(componentTarget(c))}</td><td>${fmt(c.amount)}</td><td>${c.kind==='HSBC'?(candidates.some(g=>g.id===c.id&&g.snapshot===c.snapshot)?'Current accepted component':'Changed/unavailable — review'):'Manual component — verify no slip duplication'}</td><td><button type="button" data-inv-action="remove-component" data-index="${index}">Remove</button></td></tr>`).join('')||'<tr><td colspan="6">No components.</td></tr>'}</tbody></table></div>`;}
 function otherTab(){return `<p>Use this for supported amounts not already on an included slip or HSBC dividend component: for example, additional bank interest, HSBC interest, or a separately supported adjustment. Old manual components are retained here and still default to line 12100. Do not include a whole IBKR slip again after entering its boxes.</p><button type="button" data-inv-action="manual">Add other/manual component</button>${componentTable('MANUAL')}`;}
 function summaryTab(){const x=investmentSummary(draft,candidates,!!snapshot);return `<p>These are proposed totals, not automatically confirmed T1 amounts. Slips are the primary inputs for IBKR; imported IBKR dividends are not added. HSBC accepted components are added to 12100 once. Review the entire breakdown before applying.</p><div class="t1-scroll"><table><thead><tr><th>Destination</th><th>Component</th><th>CAD</th></tr></thead><tbody>${x.rows.map(r=>`<tr><td>${esc(r.line)}</td><td>${esc(r.label)}</td><td>${fmt(r.amount)}</td></tr>`).join('')||'<tr><td colspan="3">No included amounts. A proposed zero is not evidence that all income is covered.</td></tr>'}</tbody></table></div><dl><dt>Proposed line 12000</dt><dd>${fmt(x.totals['12000'])}</dd><dt>Supporting line 12010 subset — entered slips only (not added again)</dt><dd>${fmt(x.totals['12010'])}</dd><dt>Current draft line 12000</dt><dd>${fmt(draft.lines['12000']?.amount)}</dd><dt>Proposed line 12100 — including HSBC components</dt><dd>${fmt(x.totals['12100'])}</dd><dt>Current draft line 12100</dt><dd>${fmt(draft.lines['12100']?.amount)}</dd><dt>Dividend credit support for 40425</dt><dd>${fmt(x.totals['40425'])}</dd><dt>Foreign tax paid support — NOT automatically 40500</dt><dd>${fmt(x.totals.foreignTaxPaid)}</dd></dl><label><input type="checkbox" data-inv-duplicate-reviewed ${draft.slipReviewConfirmed?'checked':''}> I reviewed manual/legacy components and excluded amounts already represented by the included slips</label><h4>Before applying</h4><ul>${x.blockers.map(n=>`<li>${esc(n)}</li>`).join('')||'<li>No input blockers detected. Verify all sources and applicable tax treatment.</li>'}${x.notices.map(n=>`<li>${esc(n)}</li>`).join('')}</ul><button type="button" data-inv-action="apply-lines" ${x.blockers.length?'disabled':''}>Apply 12000 and 12100 to T1 draft</button><button type="button" data-inv-action="apply-credit" ${x.blockers.length?'disabled':''}>Apply dividend-credit support to 40425</button><button type="button" data-inv-action="export-breakdown">Export investment breakdown CSV</button><p>Applying REPLACES the whole selected line amounts and marks them ENTERED, not CONFIRMED. Empty sources require explicit zero confirmation; prior amounts are never added on top. Other interest/income, all relevant slips and conditional boxes still need review.</p>`;}
@@ -3496,7 +3611,10 @@ function installInvestmentEvents(){
  },true);
 }
 
-function investments(){return newInvestmentUI()+`<details><summary>Capital gains — reference only</summary><p>Use Schedule 3; no raw gains are applied to 12700.</p><ul>${capitalReferences().map(x=>`<li>${esc(x.account)}: ${fmt(x.amount)} CAD raw gain/loss; ${x.missing} missing amounts.</li>`).join('')}</ul></details>`;}
+function investments(){
+ const pure=isPureTaxInput(draft);
+ return (pure?`<div class="t1-pure-note"><strong>Pure tax-input mode (${esc(draft.taxpayer.name)}):</strong> No data is extracted from the investment portfolio. Enter slips (T4, T4E, T5, T3, T5008), manual Schedule 3 rows, or other income directly.</div>`:'')+newInvestmentUI()+(pure?'':`<details><summary>Capital gains — reference only</summary><p>Use Schedule 3; no raw gains are applied to 12700.</p><ul>${capitalReferences().map(x=>`<li>${esc(x.account)}: ${fmt(x.amount)} CAD raw gain/loss; ${x.missing} missing amounts.</li>`).join('')}</ul></details>`);
+}
 function capitalReferences(){const result=new Map();for(const r of snapshot?.capitalSales||[]){if(String(r.date||'').slice(0,4)!==String(draft.year)||String(r.source||r._source).toUpperCase()!=='HSBC')continue;const account=String(r.account||r.accountId||''),p=resolveSettings(snapshot.records||[],draft.year,'HSBC',account);if(p.registration!=='NON_REGISTERED'||String(p.owner||'').trim().toLowerCase()!==draft.taxpayer.name.trim().toLowerCase())continue;if(!result.has(account))result.set(account,{account,amount:0,count:0,missing:0});const x=result.get(account);x.count++;if(Number.isFinite(r.gainCad))x.amount+=r.gainCad;else x.missing++;}return [...result.values()];}
 
 /* CRA header bridge v1: UI only; draft identity remains protected. */
@@ -3526,6 +3644,7 @@ window.craT1Header={
     slipEditor=null;
     dispositionEditor=null;
     autoLoadAttempted=false;
+    resetHelperRowsForYear(year);
     refreshSuggestions();
     message='Opened a blank '+year+' draft. Load the server draft before editing if one exists.';
     render();
@@ -3570,12 +3689,45 @@ function render(){if(!host)return;migrateInvestment(draft);apply26000Prefill(dra
   const left=rows.filter(([c])=>!['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
   return left===0?' ✓':' ('+left+')';
  };
+ ensureCurrentMemberInList();
+ const pureMode=isPureTaxInput(draft);
+ const familyBar=`<div class="t1-family-bar">
+  <label class="t1-family-select-label">Taxpayer
+   <select data-family-select aria-label="Select taxpayer">
+    ${familyProfiles.map(m=>`<option value="${esc(m.id)}" ${m.id===draft.taxpayer.id?'selected':''}>${esc(m.name)}${m.relation&&m.relation!=='Primary'?' ('+esc(m.relation)+')':''}${m.pureTaxInput?' — pure input':''}</option>`).join('')}
+   </select>
+  </label>
+  <button type="button" data-action="toggle-family-manager">${familyManagerOpen?'Close':'+ Family member'}</button>
+  ${pureMode?'<span class="cra-pill cra-pill-info">Pure tax input (no portfolio)</span>':''}
+ </div>
+ ${familyManagerOpen?`<div class="t1-family-panel" data-family-panel>
+  <h4>Manage family members</h4>
+  <p><small>Each family member has their own separate draft in Google Sheets (keyed by Taxpayer ID + Year). Only names and preferences are stored in this browser; no SIN or tax amounts are saved locally.</small></p>
+  <div class="t1-controls">
+   <label>Display name *<input data-fm-name placeholder="e.g. Jane Smith" maxlength="120"></label>
+   <label>Relationship<select data-fm-relation><option value="Spouse / Partner">Spouse / Partner</option><option value="Child">Child</option><option value="Parent">Parent</option><option value="Dependent">Dependent</option><option value="Other">Other</option></select></label>
+   <label>Taxpayer ID (optional)<input data-fm-id placeholder="Auto-generated from name" maxlength="64"></label>
+   <label class="t1-fm-check"><input type="checkbox" data-fm-pure checked> Pure tax input (no portfolio extraction)</label>
+   <button type="button" data-action="family-add" class="cra-jump-primary">Add &amp; switch</button>
+  </div>
+  <div class="t1-scroll"><table class="t1-family-table"><thead><tr><th>Name</th><th>ID</th><th>Relation</th><th>Input mode</th><th>Action</th></tr></thead><tbody>
+   ${familyProfiles.map(m=>`<tr>
+    <td><strong>${esc(m.name)}</strong>${m.id===draft.taxpayer.id?' <span class="cra-pill cra-pill-ok">Active</span>':''}</td>
+    <td><code>${esc(m.id)}</code></td>
+    <td>${esc(m.relation||'Family member')}</td>
+    <td><label class="t1-fm-check"><input type="checkbox" data-fm-toggle-pure="${esc(m.id)}" ${m.pureTaxInput?'checked':''}> Pure tax input</label></td>
+    <td>${m.id!==draft.taxpayer.id?`<button type="button" data-action="family-switch" data-member-id="${esc(m.id)}">Switch</button> `:''}${m.id!=='patrick'?`<button type="button" data-action="family-remove" data-member-id="${esc(m.id)}">Remove from list</button>`:'<small>Primary</small>'}</td>
+   </tr>`).join('')}
+  </tbody></table></div>
+  <p><small>Removing a member only hides them from this browser's quick-switch list. Their saved drafts remain safe in Google Sheets and can be reopened anytime by adding them back with the same ID.</small></p>
+ </div>`:''}`;
  host.innerHTML=`<div class="t1-header-row"><h2>T1 Preparation <span class="cra-pill cra-pill-ok">${esc(draft.taxpayer.name)} · ${draft.year}${draft.province?' · '+esc(draft.province):''}</span></h2>
   <div class="t1-primary-actions">
    <button type="button" data-action="save" class="cra-jump-primary">Save draft to Sheets</button>
    <button type="button" data-action="load">Load server draft</button>
-   <button type="button" data-action="refresh">Refresh suggestions</button>
+   ${pureMode?'':`<button type="button" data-action="refresh">Refresh suggestions</button>`}
   </div></div>
+  ${familyBar}
   <div class="t1-utility-row">
    <details class="t1-more-menu">
     <summary>Token <span class="cra-pill ${token?'cra-pill-ok':'cra-pill-warn'}">${token?'Set':'Required to save'}</span></summary>
@@ -3898,6 +4050,30 @@ function init(){
       }
     }
 
+    if (t.matches('[data-family-select]')) {
+      const m = getMemberProfile(t.value);
+      if (m) await switchTaxpayerProfile(m.id, m.name, draft.year);
+      return;
+    }
+
+    if (t.dataset.fmTogglePure !== undefined) {
+      const m = getMemberProfile(t.dataset.fmTogglePure);
+      if (m) {
+        m.pureTaxInput = t.checked;
+        saveFamilyProfiles();
+        if (m.id === draft.taxpayer.id) {
+          refreshSuggestions();
+          message = (m.pureTaxInput ? 'Enabled' : 'Disabled') + ' pure tax-input mode for ' + m.name + '.';
+        }
+      }
+      render();
+      return;
+    }
+
+    if (t.matches('[data-fm-name],[data-fm-relation],[data-fm-id],[data-fm-pure]')) {
+      return;
+    }
+
     if (!t.matches('[data-token],[data-token-remember],[data-select-year],[data-profile-id],[data-profile-name]')) {
       render();
     }
@@ -3907,6 +4083,47 @@ function init(){
   }
 };
  host.onclick=async e=>{const b=e.target.closest('button[data-action]');if(!b||busy)return;const a=b.dataset.action;try{
+ if(a==='toggle-family-manager'){familyManagerOpen=!familyManagerOpen;render();return;}
+ if(a==='family-add'){
+  const name=String(host.querySelector('[data-fm-name]')?.value||'').trim();
+  if(!name)throw Error('Enter a display name for the family member.');
+  const rawId=String(host.querySelector('[data-fm-id]')?.value||'').trim();
+  const id=slugifyTaxpayerId(rawId||name);
+  if(!(/^[a-z0-9][a-z0-9_-]{0,63}$/).test(id))throw Error('Could not build a valid taxpayer ID. Use letters, numbers, dashes, or underscores.');
+  const relation=String(host.querySelector('[data-fm-relation]')?.value||'Family member').trim();
+  const pureTaxInput=Boolean(host.querySelector('[data-fm-pure]')?.checked);
+  const existing=familyProfiles.find(m=>m.id===id);
+  if(existing){
+   existing.name=name;existing.relation=relation;existing.pureTaxInput=pureTaxInput;
+  }else{
+   familyProfiles.push({id,name,relation,pureTaxInput});
+  }
+  saveFamilyProfiles();
+  familyManagerOpen=false;
+  await switchTaxpayerProfile(id,name,draft.year);
+  return;
+ }
+ if(a==='family-switch'){
+  const m=getMemberProfile(b.dataset.memberId);
+  if(!m)throw Error('Family member not found.');
+  await switchTaxpayerProfile(m.id,m.name,draft.year);
+  return;
+ }
+ if(a==='family-remove'){
+  const id=String(b.dataset.memberId||'');
+  if(!id||id==='patrick')throw Error('The primary profile cannot be removed.');
+  const m=getMemberProfile(id);
+  if(!confirm('Remove '+(m?m.name:id)+' from the quick-switch list?\n\nSaved Google Sheets drafts are NOT deleted and can be reopened anytime by adding the same Taxpayer ID.'))return;
+  familyProfiles=familyProfiles.filter(x=>x.id!==id);
+  saveFamilyProfiles();
+  if(draft.taxpayer.id===id){
+   const p=familyProfiles[0]||defaultFamilyProfiles()[0];
+   await switchTaxpayerProfile(p.id,p.name,draft.year);
+   return;
+  }
+  render();
+  return;
+ }
  if(a==='line-filter'){lineFilter=b.dataset.filter||'ALL';render();return;}
  if(a==='refresh-fed-prefill'){delete _federalPrefillInFlight['failed:'+draft.year];message='Refreshing '+draft.year+' CRA parameters…';render();const fed=await ensureFederalPrefillForYear(draft.year,true);if(fed){const c1=apply30000Prefill(draft,false);const c2=apply31260Prefill(draft,false);if(c1||c2)touch();message='CRA '+draft.year+' federal parameters refreshed (30000 BPA max $'+Number(fed.bpa).toLocaleString('en-CA')+', 31260 max $'+Number(fed.employmentAmount).toLocaleString('en-CA')+').';}else{message=_federalPrefillError||'Could not load CRA parameters for '+draft.year+'.';}render();return;}
  if(a==='prefill-30000-31260-step4'){if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const c1=apply30000Prefill(draft,true);const c2=apply31260Prefill(draft,true);if(c1||c2){touch();message='Applied '+draft.year+' CRA prefill: 30000 = $'+fmt(draft.lines['30000'].amount)+', 31260 = $'+fmt(draft.lines['31260'].amount)+' (marked ENTERED).';}else{message='No CRA parameter changes needed for 30000 / 31260.';}render();return;}
@@ -3928,7 +4145,7 @@ function init(){
  if(a==='t1436-apply'){const x=t1436Compute_(draft);if(!x.details.length)throw Error('Enter at least one unapplied net capital loss amount first.');const summary=x.details.map(d=>d.period+': $'+fmt(d.raw)+(d.factor!==1?' → $'+fmt(d.adjusted):'')).join(', ');if(!confirm('REPLACE Line 25300 with CAD '+fmt(x.suggestedClaim)+'?\n\nAdjusted loss pool: CAD '+fmt(x.adjustedPool)+'\nLine 12700 cap: CAD '+fmt(x.line12700)+'\nRemaining carryforward: CAD '+fmt(x.remaining)+'\nBreakdown: '+summary+'\n\nStatus becomes ENTERED (not CONFIRMED). Save draft explicitly.'))return;draft.lines['25300']={...emptyLine(),...(draft.lines['25300']||{}),amount:x.suggestedClaim,status:'ENTERED',source:'T1436 net capital loss carryforward ('+draft.year+')',note:'Applied $'+fmt(x.suggestedClaim)+' of $'+fmt(x.adjustedPool)+' adjusted loss(es) ['+summary+'] against Line 12700 ($'+fmt(x.line12700)+'). Remaining carryforward ≈ $'+fmt(x.remaining)+'.',basisHash:'',componentHash:''};touch();message='Line 25300 set to CAD '+fmt(x.suggestedClaim)+' (ENTERED). Review T2209 / Line 26000 and save the draft.';render();return;}
  if(a==='open-foreign'){draft.step=2;step2CalcView='foreign';touch();render();host.querySelector('#foreign-tax-v2')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
  if(a==='open-schedule'){draft.step=1;draft.investmentTab=8;touch();}if(a==='step'){draft.step=Number(b.dataset.index);touch();}if(a==='next'||a==='back'){draft.step=Math.max(0,Math.min(6,draft.step+(a==='next'?1:-1)));touch();}
- if(a==='switch'){const id=host.querySelector('[data-profile-id]').value.trim().toLowerCase(),name=host.querySelector('[data-profile-name]').value.trim(),year=Number(host.querySelector('[data-select-year]').value);if(!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)||!name)throw Error('Enter a stable taxpayer ID and display name.');if(id===draft.taxpayer.id&&year===draft.year){draft.taxpayer.name=name;draft.profileConfirmed=false;touch();}else if(discard()){draft=blank(year,id,name);revision=0;dirty=false;message='New in-memory draft. Load server draft if one already exists.';}refreshSuggestions();}
+ if(a==='switch'){const id=host.querySelector('[data-profile-id]').value.trim().toLowerCase(),name=host.querySelector('[data-profile-name]').value.trim(),year=Number(host.querySelector('[data-select-year]').value);await switchTaxpayerProfile(id,name,year);return;}
  if(a==='refresh'){refreshSuggestions();message='Investment suggestions refreshed; saved amounts were not overwritten.';}
 if(a==='forget'){
  token='';

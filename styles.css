@@ -1870,3 +1870,74 @@ td.empty {
   font-weight: 700;
   border-top: 2px solid #75d4a2;
 }
+
+/* Family member switcher & pure tax-input mode */
+#t1-preparation .t1-family-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 6px 0 12px;
+  padding: 8px 12px;
+  background: #162338;
+  border: 1px solid #334155;
+  border-radius: 7px;
+}
+
+#t1-preparation .t1-family-select-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+#t1-preparation .t1-family-select-label select {
+  min-width: 210px;
+  margin-left: 0;
+}
+
+#t1-preparation .t1-family-panel {
+  margin: 8px 0 14px;
+  padding: 12px 14px;
+  background: #132033;
+  border: 1px solid #475569;
+  border-radius: 8px;
+}
+
+#t1-preparation .t1-family-panel h4 {
+  margin: 0 0 6px;
+  color: #f1f5f9;
+}
+
+#t1-preparation .t1-fm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+#t1-preparation .t1-family-table code {
+  color: #93c5fd;
+  font-size: 12px;
+}
+
+#t1-preparation .t1-pure-note {
+  margin: 8px 0 12px;
+  padding: 9px 12px;
+  background: #132a3e;
+  border: 1px solid #3b82f6;
+  border-left: 4px solid #60a5fa;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: #e2e8f0;
+}
+
+.cra-pill-info {
+  background: #1e3a5f;
+  color: #dbeafe;
+  border: 1px solid #60a5fa;
+}
