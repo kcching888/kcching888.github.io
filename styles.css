@@ -1941,3 +1941,30 @@ td.empty {
   color: #dbeafe;
   border: 1px solid #60a5fa;
 }
+
+/* Custom slip boxes */
+#t1-preparation .t1-custom-boxes {
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: #132033;
+  border: 1px dashed #64748b;
+  border-radius: 7px;
+}
+
+#t1-preparation .t1-custom-boxes-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+#t1-preparation .t1-custom-boxes p {
+  margin: 4px 0 8px;
+}
+
+#t1-preparation .t1-custom-box-table input {
+  min-width: 90px;
+  max-width: 260px;
+  margin-bottom: 0;
+}
