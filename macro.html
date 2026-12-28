@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.8.1">
+  <meta name="version" content="1.8.2">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -1138,11 +1138,14 @@
       var pct = Math.min(100, Math.max(0, (Number(item.yoy || 0) / 5) * 100));
       var targetPct = (2 / 5) * 100;
       var mLabels = [item.mom1Label || '0826', item.mom2Label || '0926', item.mom3Label || '1026'];
+      var mYoys = [item.yoy1, item.yoy2, isSet(item.yoy3) ? item.yoy3 : item.yoy];
       var boxes = [item.mom1, item.mom2, item.mom3].map(function (v, idx) {
         var cool = isSet(v) && Number(v) < 0.25;
+        var yv = mYoys[idx];
         return '<div class="pce-box ' + (isSet(v) ? (cool ? 'cool' : 'hot') : '') + '">' +
           '<div class="m-lbl" style="font-weight:bold;color:#e0e0e0;">' + esc(mLabels[idx]) + '</div>' +
-          '<div class="m-val">' + (isSet(v) ? num(v, 2) + '%' : '—') + '</div>' +
+          '<div class="m-val">' + (isSet(v) ? (Number(v) > 0 ? '+' : '') + num(v, 2) + '% <span style="font-size:0.62em;font-weight:normal;color:#9eb0c8;">MoM</span>' : '—') + '</div>' +
+          '<div class="m-lbl" style="color:#b8cbe3;margin-top:2px;">YoY: <strong>' + (isSet(yv) ? num(yv, 2) + '%' : '—') + '</strong></div>' +
           '<div class="m-lbl">' + (isSet(v) ? (cool ? '&lt; 0.25% OK' : '&ge; 0.25% Hot') : 'No data') + '</div>' +
         '</div>';
       }).join('');
@@ -1935,6 +1938,9 @@
       if (data.pce) {
         Object.assign(ind.pce, {
           yoy: data.pce.yoy,
+          yoy1: isSet(data.pce.yoy1) ? data.pce.yoy1 : ind.pce.yoy1,
+          yoy2: isSet(data.pce.yoy2) ? data.pce.yoy2 : ind.pce.yoy2,
+          yoy3: isSet(data.pce.yoy3) ? data.pce.yoy3 : data.pce.yoy,
           mom1: data.pce.mom1,
           mom2: data.pce.mom2,
           mom3: data.pce.mom3,
