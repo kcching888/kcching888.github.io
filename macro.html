@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.8.2">
+  <meta name="version" content="1.8.3">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -1669,13 +1669,12 @@
         return '<a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.label) + ' &nearr;</a>';
       }).join('');
       var updTag = updatedKeysThisSession[k] ? '<span class="badge badge-updated">UPDATED</span>' : '';
-      return '<div class="card">' +
+      return '<div class="card" title="' + esc(item.statusNote) + '">' +
         '<div class="card-head">' +
-          '<div><div class="card-title">' + esc(item.title) + updTag + '</div><div class="card-cat">' + esc(item.cat) + '</div></div>' +
+          '<div><div class="card-title" title="' + esc(item.statusNote) + '">' + esc(item.title) + updTag + '</div><div class="card-cat">' + esc(item.cat) + '</div></div>' +
           '<span class="badge badge-' + esc(item.badgeType) + '">' + esc(item.badge) + '</span>' +
         '</div>' +
         renderViz(k, item) +
-        '<div class="card-desc">' + esc(item.statusNote) + '</div>' +
         '<div class="card-foot">' +
           '<div class="links">' + links + '</div>' +
           '<div style="display:flex;align-items:center;gap:8px;"><span>' + esc(item.asOf) + '</span><button type="button" class="btn" style="padding:4px 9px;font-size:0.78em;" onclick="window.__macroEdit(\'' + k + '\')">Edit</button></div>' +
