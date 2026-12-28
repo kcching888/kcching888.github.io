@@ -3613,7 +3613,10 @@ if(a==='add'){const f=ensure();if(f.countries.length>=40)throw Error('Maximum40 
 }
 
 function newInvestmentUI(){
- migrateInvestment(draft);const tab=draft.investmentTab,view=INVESTMENT_TABS[tab];
+ migrateInvestment(draft);
+ const pure=isPureTaxInput(draft);
+ if(pure&&draft.investmentTab===2)draft.investmentTab=5;
+ const tab=draft.investmentTab,view=INVESTMENT_TABS[tab];
  const countOf=i=>{
   if(i===5)return (draft.slips||[]).filter(s=>s.type==='T4').length;
   if(i===7)return (draft.slips||[]).filter(s=>s.type==='T4E').length;
@@ -3626,11 +3629,12 @@ function newInvestmentUI(){
   return null;
  };
  const tabBtn=i=>{const n=countOf(i);return `<button type="button" data-inv-action="tab" data-index="${i}" aria-pressed="${i===tab}">${esc(INVESTMENT_TABS[i])}${n!==null&&n>0?' ('+n+')':''}</button>`;};
- return `<section class="t1-investment-inputs"><h3>Tax slips and investment inputs</h3>
+ const reconcileTabs=pure?[3,8,4]:[2,3,8,4];
+ return `<section class="t1-investment-inputs"><h3>${pure?'Tax slips and income inputs':'Tax slips and investment inputs'}</h3>
  <details class="t1-help-toggle"><summary>? Input rules (${esc(draft.taxpayer.name)} / ${draft.year})</summary><p>Enter box amounts in CAD for this taxpayer’s supported share. No PDF/OCR extraction is performed: totals are extracted from the box fields you enter. Original slip documents remain your evidence.</p></details>
  <div class="t1-inv-groups">
   <div class="t1-inv-group"><span class="t1-inv-group-label">1. Enter slips &amp; dispositions:</span><nav class="t1-controls" aria-label="Slip and disposition tabs">${[5,7,0,1,6].map(tabBtn).join('')}</nav></div>
-  <div class="t1-inv-group"><span class="t1-inv-group-label">2. Reconcile &amp; apply:</span><nav class="t1-controls" aria-label="Reconciliation tabs">${[2,3,8,4].map(tabBtn).join('')}</nav></div>
+  <div class="t1-inv-group"><span class="t1-inv-group-label">2. Reconcile &amp; apply:</span><nav class="t1-controls" aria-label="Reconciliation tabs">${reconcileTabs.map(tabBtn).join('')}</nav></div>
  </div>
  <h4>${esc(view)}</h4>${tab===7?slipTab('T4E')+benefitsTab():tab===8?scheduleTab():tab===5?slipTab('T4')+employmentTab():tab===6?dispositionTab():tab===0||tab===1?slipTab(tab===0?'T5':'T3'):tab===2?hsbcTab():tab===3?otherTab():summaryTab()+employmentTab()+benefitsTab()+dispositionOverview()}</section>`;
 }
@@ -3727,7 +3731,7 @@ function installInvestmentEvents(){
 
 function investments(){
  const pure=isPureTaxInput(draft);
- return (pure?`<div class="t1-pure-note"><strong>Pure tax-input mode (${esc(draft.taxpayer.name)}):</strong> No data is extracted from the investment portfolio. Enter slips (T4, T4E, T5, T3, T5008), manual Schedule 3 rows, or other income directly.</div>`:'')+newInvestmentUI()+(pure?'':`<details><summary>Capital gains — reference only</summary><p>Use Schedule 3; no raw gains are applied to 12700.</p><ul>${capitalReferences().map(x=>`<li>${esc(x.account)}: ${fmt(x.amount)} CAD raw gain/loss; ${x.missing} missing amounts.</li>`).join('')}</ul></details>`);
+ return newInvestmentUI()+(pure?'':`<details><summary>Capital gains — reference only</summary><p>Use Schedule 3; no raw gains are applied to 12700.</p><ul>${capitalReferences().map(x=>`<li>${esc(x.account)}: ${fmt(x.amount)} CAD raw gain/loss; ${x.missing} missing amounts.</li>`).join('')}</ul></details>`);
 }
 function capitalReferences(){const result=new Map();for(const r of snapshot?.capitalSales||[]){if(String(r.date||'').slice(0,4)!==String(draft.year)||String(r.source||r._source).toUpperCase()!=='HSBC')continue;const account=String(r.account||r.accountId||''),p=resolveSettings(snapshot.records||[],draft.year,'HSBC',account);if(p.registration!=='NON_REGISTERED'||String(p.owner||'').trim().toLowerCase()!==draft.taxpayer.name.trim().toLowerCase())continue;if(!result.has(account))result.set(account,{account,amount:0,count:0,missing:0});const x=result.get(account);x.count++;if(Number.isFinite(r.gainCad))x.amount+=r.gainCad;else x.missing++;}return [...result.values()];}
 
