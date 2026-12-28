@@ -150,7 +150,7 @@ function t2202Summary(d){
 function t2202Tab(){
  const x=t2202Summary(draft);
 const t13010Calc=compute13010ForDraft_(draft)||{taxable:0};
- return `<section><h4>T2202 Tuition &amp; Enrolment summary (Schedule 11 support)</h4><p>Federal tuition tax credits are claimed via <strong>Schedule 11</strong> (Line 32300 for the student, or Line 32400 when transferred from a spouse/child). Full-time and part-time months determine whether T4A Box 105 scholarships are exempt. Review these totals before updating Step 4.</p>${x.blockers.length?`<div class="t1-warning"><strong>Resolve before relying on these totals:</strong><ul>${x.blockers.map(b=>`<li>${esc(b)}</li>`).join('')}</ul></div>`:''}<div class="t1-scroll"><table><thead><tr><th>T2202 field</th><th>Destination / purpose</th><th class="num">Total</th></tr></thead><tbody><tr><td>Eligible tuition fees (Box A)</td><td>Schedule 11 / Line 32300 support</td><td class="num">CAD ${fmt(x.totals.tuition)}</td></tr><tr><td>Part-time months (Box B)</td><td>Enrolment reference (max 12/year)</td><td class="num">${x.totals.partTimeMonths}</td></tr><tr><td>Full-time months (Box C)</td><td>Enrolment reference / T4A Box 105 exemption</td><td class="num">${x.totals.fullTimeMonths}</td></tr><tr><td>Designated transfer (TRANSFER)</td><td>Line 32400 (transferred tuition)</td><td class="num">CAD ${fmt(x.totals.transfer)}</td></tr><tr><td>Calculated Line 13010 (from T4A b105 + T2202)</td><td>Taxable scholarships → Total income (15000)</td><td class="num">CAD ${fmt(t13010Calc.taxable)}</td></tr></tbody></table></div><div class="t1-controls" style="margin-top:.5rem"><button type="button" data-action="prefill-single" data-code="13010">Apply Line 13010 ($${fmt(t13010Calc.taxable)})</button><button type="button" data-action="step" data-index="3">Go to Step 4 (Lines 32300 / 32400) →</button></div></section>`;
+ return `<section><h4>T2202 Tuition &amp; Enrolment summary (Schedule 11 support)</h4><p>Federal tuition tax credits are claimed via <strong>Schedule 11</strong> (Line 32300 for the student, or Line 32400 when transferred from a spouse/child). Full-time and part-time months determine whether T4A Box 105 scholarships are exempt. Review these totals before updating Step 4.</p>${x.blockers.length?`<div class="t1-warning"><strong>Resolve before relying on these totals:</strong><ul>${x.blockers.map(b=>`<li>${esc(b)}</li>`).join('')}</ul></div>`:''}<div class="t1-scroll"><table><thead><tr><th>T2202 field</th><th>Destination / purpose</th><th class="num">Total</th></tr></thead><tbody><tr><td>Eligible tuition fees (Box A)</td><td>Schedule 11 / Line 32300 support</td><td class="num">CAD ${fmt(x.totals.tuition)}</td></tr><tr><td>Part-time months (Box B)</td><td>Enrolment reference (max 12/year)</td><td class="num">${x.totals.partTimeMonths}</td></tr><tr><td>Full-time months (Box C)</td><td>Enrolment reference / T4A Box 105 exemption</td><td class="num">${x.totals.fullTimeMonths}</td></tr><tr><td>Designated transfer (TRANSFER)</td><td>Line 32400 on parent's return (cached for ${draft.year}; max $5,000/child)</td><td class="num">CAD ${fmt(x.totals.transfer)}</td></tr><tr><td>Calculated Line 13010 (from T4A b105 + T2202)</td><td>Taxable scholarships → Total income (15000)</td><td class="num">CAD ${fmt(t13010Calc.taxable)}</td></tr></tbody></table></div><div class="t1-controls" style="margin-top:.5rem"><button type="button" data-action="prefill-single" data-code="13010">Apply Line 13010 ($${fmt(t13010Calc.taxable)})</button><button type="button" data-action="step" data-index="3">Go to Step 4 (Lines 32300 / 32400) →</button></div></section>`;
 }
 function t4aTab(){
  const x=t4aSummary(draft);
@@ -1710,9 +1710,86 @@ function line31200Details_(){
 const STEP4_ZERO_DEFAULTS={
  '30300':'Spouse/common-law partner amount — override manually if claiming.',
  '32300':'Tuition amount — override from Schedule 11 / T2202 if applicable.',
- '32400':'Tuition transferred from a child — override from T2202 (max $5,000 federal) if applicable.',
  '32600':'Amounts transferred from partner — override from Schedule 2 if applicable.'
 };
+
+const TUITION_TRANSFER_KEY_PREFIX='t1TuitionTransfers:';
+function tuitionTransferStorageKey_(year){
+ return TUITION_TRANSFER_KEY_PREFIX+Number(year||draft.year||2025);
+}
+function readTuitionTransferCache_(year){
+ try{
+  const raw=localStorage.getItem(tuitionTransferStorageKey_(year));
+  if(!raw)return {};
+  const obj=JSON.parse(raw);
+  return obj&&typeof obj==='object'&&!Array.isArray(obj)?obj:{};
+ }catch(e){return {};}
+}
+function syncTuitionTransferCache_(d){
+ if(!d||!d.taxpayer||!d.taxpayer.id)return;
+ try{
+  const id=String(d.taxpayer.id).toLowerCase();
+  const member=familyProfiles.find(m=>m.id===id);
+  const relation=member?.relation||'Family member';
+  const transfer=Math.round(Math.max(0,Number(t2202Summary(d).totals.transfer)||0)*100)/100;
+  const cache=readTuitionTransferCache_(d.year);
+  if(transfer>0){
+   cache[id]={name:String(d.taxpayer.name||id),relation,amount:transfer,updatedAt:new Date().toISOString()};
+  }else if(Object.prototype.hasOwnProperty.call(cache,id)){
+   delete cache[id];
+  }else{
+   return;
+  }
+  localStorage.setItem(tuitionTransferStorageKey_(d.year),JSON.stringify(cache));
+ }catch(e){}
+}
+function compute32400ForDraft_(d){
+ if(!d||!d.lines||!d.taxpayer)return null;
+ const r2=v=>Math.round((Number(v)||0)*100)/100;
+ const myId=String(d.taxpayer.id||'').toLowerCase();
+ const myMember=familyProfiles.find(m=>m.id===myId);
+ const myRel=String(myMember?.relation||'').toLowerCase();
+ if(myRel==='child'||myRel==='dependent')return {amount:0,rawTotal:0,sources:[],isChild:true};
+ const cache=readTuitionTransferCache_(d.year);
+ const sources=[];
+ let rawTotal=0,cappedTotal=0;
+ for(const [id,entry] of Object.entries(cache)){
+  if(id===myId||!entry||typeof entry!=='object')continue;
+  const amt=r2(Number(entry.amount)||0);
+  if(amt<=0)continue;
+  const rel=String(entry.relation||'').toLowerCase();
+  if(rel==='spouse / partner'||rel==='spouse'||rel==='partner')continue;
+  const capped=r2(Math.min(5000,amt));
+  rawTotal=r2(rawTotal+amt);
+  cappedTotal=r2(cappedTotal+capped);
+  sources.push({id,name:String(entry.name||id),relation:String(entry.relation||'Family member'),raw:amt,capped});
+ }
+ return {amount:cappedTotal,rawTotal,sources,isChild:false};
+}
+function apply32400Prefill(d,forceOverwrite=false){
+ const calc=compute32400ForDraft_(d);
+ if(!calc)return false;
+ const cur=d.lines['32400']||emptyLine();
+ if(!forceOverwrite){
+  const isAuto=typeof cur.source==='string'&&(cur.source.indexOf('Auto-prefill (default $0')===0||cur.source.indexOf('Auto-calculated (T2202 child transfer')===0);
+  const isBlank=cur.amount===null||cur.amount===undefined||cur.amount===''||(Number(cur.amount)===0&&cur.status==='UNANSWERED');
+  if(!isBlank&&!isAuto)return false;
+  if(cur.status==='CONFIRMED'||cur.status==='NA')return false;
+ }
+ const hasSources=calc.sources.length>0;
+ const nextSource=hasSources?'Auto-calculated (T2202 child transfer)':'Auto-prefill (default $0 — override if applicable)';
+ const nextNote=hasSources
+  ?'From child T2202 TRANSFER: '+calc.sources.map(s=>s.name+' $'+fmt(s.raw)+(s.raw>5000?' (capped at $5,000.00)':'')).join('; ')+' = $'+fmt(calc.amount)+'. Verify Schedule 11 unused portion & parent/grandparent eligibility.'
+  :'Tuition transferred from a child — enter TRANSFER on the child\'s T2202 slip (max $5,000 federal) to auto-prefill here.';
+ if(cur.amount===calc.amount&&cur.source===nextSource&&cur.status==='ENTERED'&&cur.note===nextNote)return false;
+ d.lines['32400']={...emptyLine(),...cur,amount:calc.amount,status:'ENTERED',basisHash:'',componentHash:'',source:nextSource,note:nextNote};
+ return true;
+}
+function line32400Details_(){
+ const calc=compute32400ForDraft_(draft);
+ if(!calc||!calc.sources.length)return `<small style="display:block;margin-top:.2rem">Tuition transferred from a child — enter TRANSFER on the child's T2202 slip (max $5,000 federal).</small>`;
+ return `<small style="display:block;margin-top:.2rem">From child T2202: ${calc.sources.map(s=>esc(s.name)+' $'+fmt(s.raw)+(s.raw>5000?' → $5,000.00 cap':'')).join(' + ')} = <strong>$${fmt(calc.amount)}</strong></small>`;
+}
 
 function applyStep4DefaultLine_(d,code,forceOverwrite=false){
  if(!d||!d.lines||!STEP4_ZERO_DEFAULTS[code])return false;
@@ -2064,6 +2141,12 @@ function rowPrefillBtnHtml_(c,l){
   if(l.amount!==null&&Math.abs(Number(l.amount)-calc.amount)<=0.005)return '';
   return ` <button type="button" data-action="prefill-single" data-code="31200">Use calculated ($${fmt(calc.amount)})</button>`;
  }
+ if(c==='32400'){
+  const calc=compute32400ForDraft_(draft);
+  if(!calc)return '';
+  if(l.amount!==null&&Math.abs(Number(l.amount)-calc.amount)<=0.005)return '';
+  return ` <button type="button" data-action="prefill-single" data-code="32400">Use ${calc.sources.length?'child transfer':'default'} ($${fmt(calc.amount)})</button>`;
+ }
  if(STEP4_ZERO_DEFAULTS[c]){
   if(l.amount!==null&&Math.abs(Number(l.amount)-0)<=0.005)return '';
   return ` <button type="button" data-action="prefill-single" data-code="${c}">Use default ($0.00)</button>`;
@@ -2076,7 +2159,7 @@ function rowPrefillBtnHtml_(c,l){
  }
  return '';
 }
-function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${c==='25300'?'<button type="button" data-action="open-t1436">Open T1436 / 25300 calculator</button>':''}${c==='34900'?'<button type="button" data-action="open-sched9">Open Schedule 9 calculator</button>':''}${c==='33200'?'<button type="button" data-action="open-med">Open medical expenses calculator</button>':''}${c==='42800'?'<button type="button" data-action="open-ab428">Open AB428 calculator</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='13010'?line13010Details_():c==='15000'?income15000Details():c==='24900'?line24900Details_():c==='25000'?line25000Details_():c==='26000'?line26000Details_():c==='31200'?line31200Details_():STEP4_ZERO_DEFAULTS[c]?`<small style="display:block;margin-top:.2rem">${esc(STEP4_ZERO_DEFAULTS[c])}</small>`:c==='48200'?line48200Details_():['35000','42000','42800','43500'].includes(c)?step5LineDetails_(c):''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
+function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${c==='25300'?'<button type="button" data-action="open-t1436">Open T1436 / 25300 calculator</button>':''}${c==='34900'?'<button type="button" data-action="open-sched9">Open Schedule 9 calculator</button>':''}${c==='33200'?'<button type="button" data-action="open-med">Open medical expenses calculator</button>':''}${c==='42800'?'<button type="button" data-action="open-ab428">Open AB428 calculator</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='13010'?line13010Details_():c==='15000'?income15000Details():c==='24900'?line24900Details_():c==='25000'?line25000Details_():c==='26000'?line26000Details_():c==='31200'?line31200Details_():c==='32400'?line32400Details_():STEP4_ZERO_DEFAULTS[c]?`<small style="display:block;margin-top:.2rem">${esc(STEP4_ZERO_DEFAULTS[c])}</small>`:c==='48200'?line48200Details_():['35000','42000','42800','43500'].includes(c)?step5LineDetails_(c):''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
 
 let slipEditor=null,slipEditorDirty=false;
 function freshSlip(type){return {id:'slip:'+Date.now()+':'+Math.random().toString(36).slice(2,9),type,issuer:'',account:'',reference:'',state:'ORIGINAL',replaces:'',included:true,confirmed:false,cadConfirmed:false,ownershipConfirmed:false,otherBoxesReviewed:false,boxes:Object.fromEntries(Object.keys(SLIP_BOXES[type]).map(k=>[k,null])),note:''};}
@@ -4171,7 +4254,7 @@ function nextStepBanner(){
  return `<div class="t1-next-banner t1-next-ready"><strong>Ready for Final Review:</strong> Verify refund/balance (48400/48500), check outstanding items, and save to Google Sheets. <button type="button" data-action="step" data-index="6">Open Final Review</button></div>`;
 }
 
-function render(){if(!host)return;migrateInvestment(draft);apply13010Prefill(draft);apply24900Prefill(draft);apply25000Prefill(draft);apply26000Prefill(draft);apply31260Prefill(draft);apply30000Prefill(draft);apply31200Prefill(draft);applyStep4DefaultsPrefill(draft);applyStep5Prefill(draft);apply48200Prefill(draft);ensureTaxParamsForYear(draft.year);const w=warnings(),done=LINES.filter(([c])=>['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
+function render(){if(!host)return;migrateInvestment(draft);syncTuitionTransferCache_(draft);apply13010Prefill(draft);apply24900Prefill(draft);apply25000Prefill(draft);apply26000Prefill(draft);apply31260Prefill(draft);apply30000Prefill(draft);apply31200Prefill(draft);applyStep4DefaultsPrefill(draft);apply32400Prefill(draft);applyStep5Prefill(draft);apply48200Prefill(draft);ensureTaxParamsForYear(draft.year);const w=warnings(),done=LINES.filter(([c])=>['CONFIRMED','NA'].includes(statusOf(draft,c,candidates,!!snapshot,snapshot))).length;
  const stepBadge=i=>{
   if(i===0)return draft.profileConfirmed&&draft.provinceConfirmed&&draft.province?' ✓':'';
   const rows=LINES.filter(x=>x[2]===i);
@@ -4629,7 +4712,7 @@ function init(){
  if(a==='refresh-fed-prefill'){delete _federalPrefillInFlight['failed:'+draft.year];message='Refreshing '+draft.year+' CRA parameters…';render();const fed=await ensureFederalPrefillForYear(draft.year,true);if(fed){const c1=apply30000Prefill(draft,false);const c2=apply31260Prefill(draft,false);if(c1||c2)touch();message='CRA '+draft.year+' federal parameters refreshed (30000 BPA max $'+Number(fed.bpa).toLocaleString('en-CA')+', 31260 max $'+Number(fed.employmentAmount).toLocaleString('en-CA')+').';}else{message=_federalPrefillError||'Could not load CRA parameters for '+draft.year+'.';}render();return;}
  if(a==='prefill-30000-31260-step4'){if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const c1=apply30000Prefill(draft,true);const c2=apply31260Prefill(draft,true);if(c1||c2){touch();message='Applied '+draft.year+' CRA prefill: 30000 = $'+fmt(draft.lines['30000'].amount)+', 31260 = $'+fmt(draft.lines['31260'].amount)+' (marked ENTERED).';}else{message='No CRA parameter changes needed for 30000 / 31260.';}render();return;}
  if(a==='step5-apply-all'){const changed=applyStep5Prefill(draft,true);if(changed){touch();message='Applied calculated Step 5 values (35000, 42000, 42800, 43500) as ENTERED. Review and save draft explicitly.';}else{message='Step 5 values already match the calculated amounts.';}render();return;}
- if(a==='prefill-single'){const code=b.dataset.code;if(code==='48200'){const changed=apply48200Prefill(draft,true);if(changed){touch();message='Line 48200 set to calculated total credits ($'+fmt(draft.lines['48200'].amount)+', marked ENTERED).';}render();return;}if(['35000','42000','42800','43500'].includes(code)){const s5=computeStep5ForDraft_(draft);const val=s5?(code==='35000'?s5.calc35000:code==='42000'?s5.calc42000:code==='42800'?s5.calc42800:s5.calc43500):null;if(val===null||!Number.isFinite(val))throw Error('Load tax parameters first to calculate Line '+code+'.');draft.lines[code]={...emptyLine(),...(draft.lines[code]||{}),amount:val,status:'ENTERED',source:'Auto-calculated ('+code+')',basisHash:'',componentHash:''};touch();message='Line '+code+' set to calculated amount ($'+fmt(val)+', marked ENTERED).';render();return;}if(code==='31200'){const changed=apply31200Prefill(draft,true);if(changed){touch();message='Line 31200 set to T4 box 18 capped EI premiums ($'+fmt(draft.lines['31200'].amount)+', marked ENTERED).';}render();return;}if(STEP4_ZERO_DEFAULTS[code]){const changed=applyStep4DefaultLine_(draft,code,true);if(changed){touch();message='Line '+code+' set to $0.00 (marked ENTERED — override if applicable).';}render();return;}if(code==='13010'){const changed=apply13010Prefill(draft,true);if(changed){touch();message='Line 13010 set to calculated taxable scholarships ($'+fmt(draft.lines['13010'].amount)+', marked ENTERED).';}render();return;}if(code==='24900'){const changed=apply24900Prefill(draft,true);if(changed){touch();message='Line 24900 set to T4 box 39 + box 41 ($'+fmt(draft.lines['24900'].amount)+', marked ENTERED).';}render();return;}if(code==='25000'){const changed=apply25000Prefill(draft,true);if(changed){touch();message='Line 25000 set to $0.00 (marked ENTERED — override if T5007 applies).';}render();return;}if(code==='26000'){const changed=apply26000Prefill(draft,true);if(changed){touch();message='Line 26000 set to calculated taxable income ($'+fmt(draft.lines['26000'].amount)+', marked ENTERED).';}render();return;}if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const changed=code==='30000'?apply30000Prefill(draft,true):code==='31260'?apply31260Prefill(draft,true):false;if(changed){touch();message='Line '+code+' set to '+draft.year+' CRA amount ($'+fmt(draft.lines[code].amount)+', marked ENTERED).';}render();return;}
+ if(a==='prefill-single'){const code=b.dataset.code;if(code==='48200'){const changed=apply48200Prefill(draft,true);if(changed){touch();message='Line 48200 set to calculated total credits ($'+fmt(draft.lines['48200'].amount)+', marked ENTERED).';}render();return;}if(['35000','42000','42800','43500'].includes(code)){const s5=computeStep5ForDraft_(draft);const val=s5?(code==='35000'?s5.calc35000:code==='42000'?s5.calc42000:code==='42800'?s5.calc42800:s5.calc43500):null;if(val===null||!Number.isFinite(val))throw Error('Load tax parameters first to calculate Line '+code+'.');draft.lines[code]={...emptyLine(),...(draft.lines[code]||{}),amount:val,status:'ENTERED',source:'Auto-calculated ('+code+')',basisHash:'',componentHash:''};touch();message='Line '+code+' set to calculated amount ($'+fmt(val)+', marked ENTERED).';render();return;}if(code==='31200'){const changed=apply31200Prefill(draft,true);if(changed){touch();message='Line 31200 set to T4 box 18 capped EI premiums ($'+fmt(draft.lines['31200'].amount)+', marked ENTERED).';}render();return;}if(code==='32400'){const changed=apply32400Prefill(draft,true);if(changed){touch();message='Line 32400 set to child T2202 transfer ($'+fmt(draft.lines['32400'].amount)+', marked ENTERED).';}render();return;}if(STEP4_ZERO_DEFAULTS[code]){const changed=applyStep4DefaultLine_(draft,code,true);if(changed){touch();message='Line '+code+' set to $0.00 (marked ENTERED — override if applicable).';}render();return;}if(code==='13010'){const changed=apply13010Prefill(draft,true);if(changed){touch();message='Line 13010 set to calculated taxable scholarships ($'+fmt(draft.lines['13010'].amount)+', marked ENTERED).';}render();return;}if(code==='24900'){const changed=apply24900Prefill(draft,true);if(changed){touch();message='Line 24900 set to T4 box 39 + box 41 ($'+fmt(draft.lines['24900'].amount)+', marked ENTERED).';}render();return;}if(code==='25000'){const changed=apply25000Prefill(draft,true);if(changed){touch();message='Line 25000 set to $0.00 (marked ENTERED — override if T5007 applies).';}render();return;}if(code==='26000'){const changed=apply26000Prefill(draft,true);if(changed){touch();message='Line 26000 set to calculated taxable income ($'+fmt(draft.lines['26000'].amount)+', marked ENTERED).';}render();return;}if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const changed=code==='30000'?apply30000Prefill(draft,true):code==='31260'?apply31260Prefill(draft,true):false;if(changed){touch();message='Line '+code+' set to '+draft.year+' CRA amount ($'+fmt(draft.lines[code].amount)+', marked ENTERED).';}render();return;}
  if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','t1436','med','sched9','foreign','ab428','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
  if(a==='open-med'){draft.step=2;step2CalcView='med';touch();render();host.querySelector('#med-worksheet')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
  if(a==='med-add'){_medRows.push({date:'',label:'',amount:''});saveMedRows_(draft);render();return;}
