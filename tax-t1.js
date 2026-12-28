@@ -1537,6 +1537,223 @@ function familySummaryRows_(){
   return true;
  });
 }
+let _spOptA='';
+let _spOptB='';
+let _spOptMedTotal='';
+let _spOptDonTotal='';
+let _spOptTuitionTotal='';
+
+function spOptBracketTax_(income,brackets){
+ let remaining=Math.max(0,Number(income)||0),prev=0,tax=0;
+ for(const [rawCap,rate] of brackets){
+  const cap=rawCap===null?Infinity:Number(rawCap);
+  const slice=Math.max(0,Math.min(remaining,cap-prev));
+  tax+=slice*Number(rate);
+  remaining-=slice;
+  prev=cap;
+  if(remaining<=0)break;
+ }
+ return Math.round(tax*100)/100;
+}
+function spOptMemberMedGross_(d){
+ if(!d)return 0;
+ const r2=v=>Math.round((Number(v)||0)*100)/100;
+ let t4b85=0;
+ for(const s of activeSlips(d).filter(s=>s.type==='T4'))t4b85+=Number(s.boxes?.['85'])||0;
+ const stored=readStoredMedRows_(d);
+ const rows=hasMedRowContent_(stored)?stored:parseMedRowsFromNote_(d.lines?.['33200']?.note);
+ let receipts=0;
+ if(rows&&rows.length){
+  for(const r of rows){
+   const n=Number(String(r.amount??'').replace(/,/g,''));
+   if(Number.isFinite(n)&&n>0)receipts+=n;
+  }
+ }
+ return r2(t4b85+receipts);
+}
+function spOptMemberDonBase_(d){
+ if(!d)return 0;
+ const note=String(d.lines?.['34900']?.note||'');
+ const m=note.match(/Eligible claimed\s*\$([0-9,]+(?:\.[0-9]+)?)/i);
+ if(m)return Math.round(Number(m[1].replace(/,/g,''))*100)/100;
+ let emp=0;
+ for(const s of activeSlips(d).filter(s=>s.type==='T4'))emp+=Number(s.boxes?.['46'])||0;
+ return Math.round(emp*100)/100;
+}
+function spOptTaxConfig_(year){
+ const y=Number(year)||2025;
+ const fed=taxParams&&Number(taxParams.year)===y&&taxParams.federal?taxParams.federal:null;
+ const ab=taxParams&&Number(taxParams.year)===y&&taxParams.alberta?taxParams.alberta:null;
+ const fedLowRate=fed&&Number(fed.creditRate)>0?Number(fed.creditRate):(y===2025?0.145:y>=2026?0.14:0.15);
+ const fedBrackets=fed&&Array.isArray(fed.brackets)&&fed.brackets.length?fed.brackets:null;
+ const fedTopThreshold=fedBrackets&&fedBrackets.length>=2&&fedBrackets[fedBrackets.length-2][0]?Number(fedBrackets[fedBrackets.length-2][0]):253414;
+ const medRate=fed&&Number(fed.medicalRate)>0?Number(fed.medicalRate):0.03;
+ const medCap=fed&&Number(fed.medicalCap)>0?Number(fed.medicalCap):(_MED_CAP_FALLBACK[y]||2834);
+ const abBrackets=ab&&Array.isArray(ab.brackets)&&ab.brackets.length?ab.brackets:null;
+ const abBpa=ab&&Number(ab.bpa)>0?Number(ab.bpa):22323;
+ const abCreditRate=ab&&Number(ab.creditRate)>0?Number(ab.creditRate):0.08;
+ return {y,hasFedParams:!!fedBrackets,hasAbParams:!!abBrackets,fedLowRate,fedBrackets,fedTopThreshold,medRate,medCap,abBrackets,abBpa,abCreditRate};
+}
+function simMemberTax_(d,ov,cfg){
+ if(!d)return {fedTax:0,abTax:0,total:0,med33200:0,donFedCredit:0,donAbCredit:0};
+ const r2=v=>Math.round((Number(v)||0)*100)/100;
+ const l=c=>Number(d.lines?.[c]?.amount)||0;
+ const net23600=Math.max(0,l('23600'));
+ const taxable26000=Math.max(0,l('26000'));
+ const medThreshold=net23600>0?r2(Math.min(net23600*cfg.medRate,cfg.medCap)):cfg.medCap;
+ const med33200=ov.medGross!==undefined?r2(Math.max(0,ov.medGross-medThreshold)):Math.max(0,l('33200'));
+ const donBase=Math.max(0,ov.donBase!==undefined?ov.donBase:spOptMemberDonBase_(d));
+ const t32400=Math.max(0,ov.t32400!==undefined?ov.t32400:l('32400'));
+
+ // Federal donation credit (first $200 at lowRate, excess at 29% / 33%)
+ const dFirst=Math.min(donBase,200);
+ const dExcess=Math.max(0,donBase-200);
+ const topIncome=Math.max(0,taxable26000-cfg.fedTopThreshold);
+ const dTop=Math.min(dExcess,topIncome);
+ const dMid=Math.max(0,dExcess-dTop);
+ const donFedCredit=r2(dFirst*cfg.fedLowRate+dMid*0.29+dTop*0.33);
+
+ const fedBase=r2(l('30000')+l('30300')+l('30800')+l('31200')+l('31260')+l('32300')+t32400+l('32600')+med33200);
+ const fedNrc=r2(fedBase*cfg.fedLowRate+donFedCredit);
+ const fedGross=cfg.fedBrackets?spOptBracketTax_(taxable26000,cfg.fedBrackets):r2(Math.max(0,l('42000')+l('35000')+Math.max(0,l('40425'))+Math.max(0,l('40500'))));
+ const fedTax=r2(Math.max(0,fedGross-fedNrc-Math.max(0,l('40425'))-Math.max(0,l('40500'))));
+
+ let abTax=0,donAbCredit=0;
+ if(d.province==='AB'||!d.province){
+  donAbCredit=donBase>0?r2(Math.min(donBase,200)*0.60+Math.max(0,donBase-200)*0.21):0;
+  // Alberta excludes 31260 and 32400 (eliminated since 2020)
+  const abBase=r2(cfg.abBpa+l('30300')+l('30800')+l('31200')+l('32600')+med33200);
+  const abNrc=r2(abBase*cfg.abCreditRate+donAbCredit);
+  const divs=ab428GetDivTotals_(d);
+  const ab63=r2(divs.eligible*0.0812+divs.nonEligible*0.0218);
+  const provFtc=Math.max(0,Number(d.foreignTax?.provincial?.amount)||0);
+  const abGross=cfg.abBrackets?spOptBracketTax_(taxable26000,cfg.abBrackets):r2(Math.max(0,l('42800')+abNrc+ab63+provFtc));
+  abTax=r2(Math.max(0,abGross-abNrc-ab63-provFtc));
+ }
+ return {fedTax,abTax,total:r2(fedTax+abTax),med33200,donFedCredit,donAbCredit,medThreshold};
+}
+function spousalOptimizerUI_(members){
+ const loaded=members.filter(({entry})=>!!entry.draft);
+ if(loaded.length<2){
+  return `<section class="ft25-panel" style="margin-top:1rem">
+   <h4>Spousal Tax Optimizer (${draft.year})</h4>
+   <p><small>Load at least <strong>2 family member drafts</strong> from Google Sheets (click <em>Refresh all from Sheets</em> above) to compare spousal allocations for medical expenses (33200), donations (34900 / AB 58969), and child tuition transfers (32400).</small></p>
+  </section>`;
+ }
+ if(!_spOptA||!loaded.some(({m})=>m.id===_spOptA)){
+  const pref=loaded.find(({m})=>m.id==='patrick')||loaded[0];
+  _spOptA=pref.m.id;
+ }
+ if(!_spOptB||_spOptB===_spOptA||!loaded.some(({m})=>m.id===_spOptB)){
+  const sp=loaded.find(({m})=>m.id!==_spOptA&&/spouse|partner/i.test(m.relation||''))||loaded.find(({m})=>m.id!==_spOptA);
+  _spOptB=sp?sp.m.id:'';
+ }
+ const recA=loaded.find(({m})=>m.id===_spOptA);
+ const recB=loaded.find(({m})=>m.id===_spOptB);
+ if(!recA||!recB)return '';
+ const dA=recA.entry.draft,dB=recB.entry.draft;
+ const r2=v=>Math.round((Number(v)||0)*100)/100;
+ const cfg=spOptTaxConfig_(draft.year);
+ const parsePool=(raw,fallback)=>{
+  const s=String(raw??'').trim().replace(/,/g,'');
+  if(!s)return fallback;
+  const n=Number(s);
+  return Number.isFinite(n)&&n>=0?r2(n):fallback;
+ };
+ const autoMed=r2(spOptMemberMedGross_(dA)+spOptMemberMedGross_(dB));
+ const autoDon=r2(spOptMemberDonBase_(dA)+spOptMemberDonBase_(dB));
+ const tCache=readTuitionTransferCache_(draft.year);
+ let autoTuition=0;
+ for(const [id,ent] of Object.entries(tCache)){
+  if(id===dA.taxpayer.id||id===dB.taxpayer.id)continue;
+  const rel=String(ent?.relation||'').toLowerCase();
+  if(rel==='spouse / partner'||rel==='spouse'||rel==='partner')continue;
+  autoTuition+=Math.min(5000,Number(ent?.amount)||0);
+ }
+ if(autoTuition<=0)autoTuition=(Number(dA.lines?.['32400']?.amount)||0)+(Number(dB.lines?.['32400']?.amount)||0);
+ autoTuition=r2(autoTuition);
+
+ const medPool=parsePool(_spOptMedTotal,autoMed);
+ const donPool=parsePool(_spOptDonTotal,autoDon);
+ const tuitionPool=parsePool(_spOptTuitionTotal,autoTuition);
+
+ const curA=simMemberTax_(dA,{},cfg);
+ const curB=simMemberTax_(dB,{},cfg);
+ const curTotal=r2(curA.total+curB.total);
+
+ const donOptions=[
+  {key:'allA',label:'All on '+recA.m.name,dA:donPool,dB:0},
+  {key:'allB',label:'All on '+recB.m.name,dA:0,dB:donPool}
+ ];
+ if(donPool>200){
+  donOptions.push({key:'split200A',label:'$200 on '+recB.m.name+', rest on '+recA.m.name,dA:r2(donPool-200),dB:200});
+  donOptions.push({key:'split200B',label:'$200 on '+recA.m.name+', rest on '+recB.m.name,dA:200,dB:r2(donPool-200)});
+ }
+ let best=null;
+ const scenarios=[];
+ for(const medOwner of ['A','B']){
+  for(const donOpt of donOptions){
+   for(const tuOwner of ['A','B']){
+    const sA=simMemberTax_(dA,{medGross:medOwner==='A'?medPool:0,donBase:donOpt.dA,t32400:tuOwner==='A'?tuitionPool:0},cfg);
+    const sB=simMemberTax_(dB,{medGross:medOwner==='B'?medPool:0,donBase:donOpt.dB,t32400:tuOwner==='B'?tuitionPool:0},cfg);
+    const total=r2(sA.total+sB.total);
+    const sc={medOwner,donOpt,tuOwner,sA,sB,total};
+    scenarios.push(sc);
+    if(!best||total<best.total-0.005)best=sc;
+   }
+  }
+ }
+ const savingsVsCur=r2(Math.max(0,curTotal-best.total));
+ const paramBadge=cfg.hasFedParams&&cfg.hasAbParams
+  ?`<span class="cra-pill cra-pill-ok">Using ${cfg.y} Tax_Parameters</span>`
+  :`<span class="cra-pill cra-pill-warn">Partial fallback rates (load ${cfg.y} Tax Parameters for exact brackets)</span>`;
+ return `<section class="ft25-panel" id="t1-spousal-optimizer" style="margin-top:1rem">
+  <div class="t1-header-row">
+   <h4>Spousal Tax Optimizer (${draft.year})</h4>
+   ${paramBadge}
+  </div>
+  <p><small>Read-only simulation comparing combined federal + Alberta tax across all allocations of pooled medical receipts (<code>33200</code> / AB <code>58689</code>), charitable donations (<code>34900</code> / AB <code>58969</code> — including splitting <strong>$200 each</strong> for the 60% AB first-tier credit), and child tuition transfers (<code>32400</code> — federal only).</small></p>
+  <div class="t1-controls" style="margin:.5rem 0">
+   <label>Spouse A <select data-sp-opt="a">${loaded.map(({m})=>`<option value="${esc(m.id)}" ${m.id===_spOptA?'selected':''}>${esc(m.name)}</option>`).join('')}</select></label>
+   <label>Spouse B <select data-sp-opt="b">${loaded.map(({m})=>`<option value="${esc(m.id)}" ${m.id===_spOptB?'selected':''}>${esc(m.name)}</option>`).join('')}</select></label>
+   <label>Pooled medical receipts (CAD) <input data-sp-opt="med" inputmode="decimal" value="${esc(_spOptMedTotal)}" placeholder="${autoMed.toFixed(2)}" style="width:7.5rem"></label>
+   <label>Pooled donations eligible base (CAD) <input data-sp-opt="don" inputmode="decimal" value="${esc(_spOptDonTotal)}" placeholder="${autoDon.toFixed(2)}" style="width:7.5rem"></label>
+   <label>Child tuition transfer (CAD) <input data-sp-opt="tuition" inputmode="decimal" value="${esc(_spOptTuitionTotal)}" placeholder="${autoTuition.toFixed(2)}" style="width:7.5rem"></label>
+  </div>
+  <dl style="margin:.6rem 0">
+   <dt>Current combined tax (${esc(recA.m.name)} + ${esc(recB.m.name)})</dt><dd>CAD ${fmt(curTotal)} (${esc(recA.m.name)}: $${fmt(curA.total)} · ${esc(recB.m.name)}: $${fmt(curB.total)})</dd>
+   <dt>Recommended optimal combined tax</dt><dd><strong>CAD ${fmt(best.total)}</strong> (${esc(recA.m.name)}: $${fmt(best.sA.total)} · ${esc(recB.m.name)}: $${fmt(best.sB.total)})</dd>
+   <dt>Estimated savings vs. current drafts</dt><dd><strong>${savingsVsCur>0?'CAD '+fmt(savingsVsCur):'Already optimal ($0.00)'}</strong></dd>
+  </dl>
+  <div class="t1-scroll"><table>
+   <thead><tr><th>Optimizable item</th><th>Best allocation</th><th class="num">${esc(recA.m.name)}</th><th class="num">${esc(recB.m.name)}</th><th>Why</th></tr></thead>
+   <tbody>
+    <tr>
+     <td>Medical expenses (<code>33200</code> / AB <code>58689</code>)</td>
+     <td>${medPool>0?`Claim all on <strong>${esc(best.medOwner==='A'?recA.m.name:recB.m.name)}</strong>`:'None entered'}</td>
+     <td class="num">${fmt(best.sA.med33200)}</td>
+     <td class="num">${fmt(best.sB.med33200)}</td>
+     <td><small>Threshold: ${esc(recA.m.name)} $${fmt(best.sA.medThreshold)} vs ${esc(recB.m.name)} $${fmt(best.sB.medThreshold)}</small></td>
+    </tr>
+    <tr>
+     <td>Donations eligible base (<code>34900</code> / AB <code>58969</code>)</td>
+     <td>${donPool>0?`<strong>${esc(best.donOpt.label)}</strong>`:'None entered'}</td>
+     <td class="num">${fmt(best.donOpt.dA)}</td>
+     <td class="num">${fmt(best.donOpt.dB)}</td>
+     <td><small>Tests AB 60% first-$200 tier on both spouses + fed 29%/33%</small></td>
+    </tr>
+    <tr>
+     <td>Child tuition transfer (<code>32400</code>)</td>
+     <td>${tuitionPool>0?`Claim on <strong>${esc(best.tuOwner==='A'?recA.m.name:recB.m.name)}</strong>`:'None entered'}</td>
+     <td class="num">${fmt(best.tuOwner==='A'?tuitionPool:0)}</td>
+     <td class="num">${fmt(best.tuOwner==='B'?tuitionPool:0)}</td>
+     <td><small>Federal credit only (AB eliminated new tuition transfers)</small></td>
+    </tr>
+   </tbody>
+  </table></div>
+  <p><small>Simulation only — does not overwrite saved drafts. Verify final allocations in CRA-certified tax software before filing.</small></p>
+ </section>`;
+}
 function familySummaryUI(){
  const members=familyProfiles.map(m=>({m,entry:getMemberDraftForSummary_(m)}));
  const statusPill=entry=>{
@@ -1599,6 +1816,7 @@ function familySummaryUI(){
     <td class="num"><strong>${fmtOpt(lineTotal(c))}</strong></td>
    </tr>`).join('')||`<tr><td colspan="${members.length+3}">No lines match this filter.</td></tr>`}</tbody>
   </table></div>
+  ${spousalOptimizerUI_(members)}
  </section>`;
 }
 let step2CalcView='none';
@@ -4690,6 +4908,17 @@ function init(){
  host.onchange = async e => {
   const t = e.target;
   try {
+    if (t.dataset.spOpt !== undefined) {
+      const k = t.dataset.spOpt;
+      if (k === 'a') _spOptA = t.value;
+      else if (k === 'b') _spOptB = t.value;
+      else if (k === 'med') _spOptMedTotal = t.value;
+      else if (k === 'don') _spOptDonTotal = t.value;
+      else if (k === 'tuition') _spOptTuitionTotal = t.value;
+      render();
+      return;
+    }
+
     if (t.dataset.medField !== undefined) {
       const idx = Number(t.dataset.medRow);
       if (_medRows[idx]) { _medRows[idx][t.dataset.medField] = t.value; saveMedRows_(draft); }
