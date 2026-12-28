@@ -147,10 +147,53 @@ function t2202Summary(d){
  for(const k of Object.keys(totals))totals[k]=Math.round(totals[k]*100)/100;
  return {slips,totals,blockers:[...new Set(blockers)]};
 }
+function tuitionCfStorageKey_(d){
+ return 't1TuitionCF:'+String(d?.taxpayer?.id||'patrick').toLowerCase()+':'+Number(d?.year||2025);
+}
+function readTuitionCf_(d){
+ try{
+  const raw=localStorage.getItem(tuitionCfStorageKey_(d));
+  if(!raw)return '';
+  return String(raw);
+ }catch(e){return '';}
+}
+function saveTuitionCf_(d,val){
+ try{
+  localStorage.setItem(tuitionCfStorageKey_(d),String(val??''));
+ }catch(e){}
+}
+function computeTuitionCarryforward_(d){
+ if(!d)return {priorCf:0,currentTuition:0,totalAvailable:0,used32300:0,transferRaw:0,transferEffective:0,outstanding:0};
+ const r2=v=>Math.round((Number(v)||0)*100)/100;
+ const rawPrior=readTuitionCf_(d).trim().replace(/,/g,'');
+ const priorCf=rawPrior!==''&&Number.isFinite(Number(rawPrior))&&Number(rawPrior)>=0?r2(Number(rawPrior)):0;
+ const t2202=t2202Summary(d);
+ const currentTuition=r2(t2202.totals.tuition);
+ const totalAvailable=r2(priorCf+currentTuition);
+ const used32300=r2(Math.max(0,Number(d.lines?.['32300']?.amount)||0));
+ const usedFromCurrent=Math.max(0,r2(used32300-priorCf));
+ const transferRaw=r2(t2202.totals.transfer);
+ const maxTransferable=Math.max(0,r2(Math.min(5000,currentTuition-usedFromCurrent)));
+ const transferEffective=r2(Math.min(transferRaw,maxTransferable));
+ const outstanding=r2(Math.max(0,totalAvailable-used32300-transferEffective));
+ return {priorCf,currentTuition,totalAvailable,used32300,transferRaw,transferEffective,maxTransferable,outstanding};
+}
 function t2202Tab(){
  const x=t2202Summary(draft);
-const t13010Calc=compute13010ForDraft_(draft)||{taxable:0};
- return `<section><h4>T2202 Tuition &amp; Enrolment summary (Schedule 11 support)</h4><p>Federal tuition tax credits are claimed via <strong>Schedule 11</strong> (Line 32300 for the student, or Line 32400 when transferred from a spouse/child). Full-time and part-time months determine whether T4A Box 105 scholarships are exempt. Review these totals before updating Step 4.</p>${x.blockers.length?`<div class="t1-warning"><strong>Resolve before relying on these totals:</strong><ul>${x.blockers.map(b=>`<li>${esc(b)}</li>`).join('')}</ul></div>`:''}<div class="t1-scroll"><table><thead><tr><th>T2202 field</th><th>Destination / purpose</th><th class="num">Total</th></tr></thead><tbody><tr><td>Eligible tuition fees (Box A)</td><td>Schedule 11 / Line 32300 support</td><td class="num">CAD ${fmt(x.totals.tuition)}</td></tr><tr><td>Part-time months (Box B)</td><td>Enrolment reference (max 12/year)</td><td class="num">${x.totals.partTimeMonths}</td></tr><tr><td>Full-time months (Box C)</td><td>Enrolment reference / T4A Box 105 exemption</td><td class="num">${x.totals.fullTimeMonths}</td></tr><tr><td>Designated transfer (TRANSFER)</td><td>Line 32400 on parent's return (cached for ${draft.year}; max $5,000/child)</td><td class="num">CAD ${fmt(x.totals.transfer)}</td></tr><tr><td>Calculated Line 13010 (from T4A b105 + T2202)</td><td>Taxable scholarships → Total income (15000)</td><td class="num">CAD ${fmt(t13010Calc.taxable)}</td></tr></tbody></table></div><div class="t1-controls" style="margin-top:.5rem"><button type="button" data-action="prefill-single" data-code="13010">Apply Line 13010 ($${fmt(t13010Calc.taxable)})</button><button type="button" data-action="step" data-index="3">Go to Step 4 (Lines 32300 / 32400) →</button></div></section>`;
+ const t13010Calc=compute13010ForDraft_(draft)||{taxable:0};
+ const cf=computeTuitionCarryforward_(draft);
+ const priorRaw=readTuitionCf_(draft);
+ return `<section><h4>T2202 Tuition &amp; Enrolment summary (Schedule 11 support)</h4><p>Federal tuition tax credits are claimed via <strong>Schedule 11</strong> (Line 32300 for the student, or Line 32400 when transferred from a spouse/child). Full-time and part-time months determine whether T4A Box 105 scholarships are exempt. Review these totals before updating Step 4.</p>${x.blockers.length?`<div class="t1-warning"><strong>Resolve before relying on these totals:</strong><ul>${x.blockers.map(b=>`<li>${esc(b)}</li>`).join('')}</ul></div>`:''}<div class="t1-scroll"><table><thead><tr><th>T2202 field</th><th>Destination / purpose</th><th class="num">Total</th></tr></thead><tbody><tr><td>Eligible tuition fees (Box A)</td><td>Schedule 11 / Line 32300 support</td><td class="num">CAD ${fmt(x.totals.tuition)}</td></tr><tr><td>Part-time months (Box B)</td><td>Enrolment reference (max 12/year)</td><td class="num">${x.totals.partTimeMonths}</td></tr><tr><td>Full-time months (Box C)</td><td>Enrolment reference / T4A Box 105 exemption</td><td class="num">${x.totals.fullTimeMonths}</td></tr><tr><td>Designated transfer (TRANSFER)</td><td>Line 32400 on parent's return (cached for ${draft.year}; max $5,000/child)</td><td class="num">CAD ${fmt(x.totals.transfer)}</td></tr><tr><td>Calculated Line 13010 (from T4A b105 + T2202)</td><td>Taxable scholarships → Total income (15000)</td><td class="num">CAD ${fmt(t13010Calc.taxable)}</td></tr></tbody></table></div>
+ <h5 style="margin:.75rem 0 .35rem">Schedule 11 — Unused Federal Tuition Carryforward (${draft.year})</h5>
+ <div class="t1-scroll"><table><thead><tr><th>Item</th><th>Notes</th><th class="num">Amount (CAD)</th></tr></thead><tbody>
+  <tr><td>Prior-year unused federal tuition carryforward</td><td><small>From ${draft.year-1} Notice of Assessment (auto-saved in browser)</small></td><td class="num"><input data-tuition-cf inputmode="decimal" value="${esc(priorRaw)}" placeholder="0.00" style="width:7.5rem" aria-label="Prior-year unused federal tuition carryforward"></td></tr>
+  <tr><td>+ Current-year eligible tuition (T2202 Box A)</td><td><small>From included T2202 slips above</small></td><td class="num">${fmt(cf.currentTuition)}</td></tr>
+  <tr><td>= Total tuition available</td><td><small>Prior-year carryforward + Box A</small></td><td class="num"><strong>${fmt(cf.totalAvailable)}</strong></td></tr>
+  <tr><td>− Claimed on this return (Line 32300)</td><td><small>Prior-year carryforward is used first</small></td><td class="num">${fmt(cf.used32300)}</td></tr>
+  <tr><td>− Transferred to parent/spouse (TRANSFER)</td><td><small>Capped at lesser of $5,000 or unused Box A ($${fmt(cf.maxTransferable)})</small></td><td class="num">${fmt(cf.transferEffective)}${cf.transferRaw>cf.transferEffective?` <small>(entered $${fmt(cf.transferRaw)})</small>`:''}</td></tr>
+  <tr><td><strong>= Outstanding tuition to carry forward to ${draft.year+1}</strong></td><td><small>Schedule 11 unused federal tuition balance</small></td><td class="num"><strong>CAD ${fmt(cf.outstanding)}</strong></td></tr>
+ </tbody></table></div>
+ <div class="t1-controls" style="margin-top:.5rem"><button type="button" data-action="prefill-single" data-code="13010">Apply Line 13010 ($${fmt(t13010Calc.taxable)})</button><button type="button" data-action="step" data-index="3">Go to Step 4 (Lines 32300 / 32400) →</button></div></section>`;
 }
 function t4aTab(){
  const x=t4aSummary(draft);
@@ -1804,14 +1847,15 @@ function familySummaryUI(){
   <p><small>Shows the live in-memory draft for the active taxpayer (<strong>${esc(draft.taxpayer.name)}</strong>) alongside saved Google Sheets drafts for every other member in your family list for <strong>${draft.year}</strong>. Status tags: <strong>C</strong> = Confirmed, <strong>E</strong> = Entered, <strong>N/A</strong> = Zero / Not applicable.</small></p>
   <h4>Member overview (${draft.year})</h4>
   <div class="t1-scroll"><table>
-   <thead><tr><th>Member</th><th>Prov</th><th>Draft status</th><th class="num">15000 Total Inc</th><th class="num">23600 Net Inc</th><th class="num">26000 Taxable</th><th class="num">43500 Payable</th><th class="num">48200 Credits</th><th class="num">48400 Refund</th><th class="num">48500 Owing</th></tr></thead>
-   <tbody>${members.map(({m,entry})=>`<tr>
+   <thead><tr><th>Member</th><th>Prov</th><th>Draft status</th><th class="num">15000 Total Inc</th><th class="num">23600 Net Inc</th><th class="num">26000 Taxable</th><th class="num">43500 Payable</th><th class="num">48200 Credits</th><th class="num">48400 Refund</th><th class="num">48500 Owing</th><th class="num">Tuition C/F</th></tr></thead>
+   <tbody>${members.map(({m,entry})=>{const cf=entry.draft?computeTuitionCarryforward_(entry.draft):null;return `<tr>
     <td><strong>${esc(m.name)}</strong><br><small>${esc(m.relation||'Family member')}</small></td>
     <td>${esc(entry.draft?.province||'—')}</td>
     <td>${statusPill(entry)}</td>
     ${['15000','23600','26000','43500','48200','48400','48500'].map(c=>lineCell(entry.draft,c)).join('')}
-   </tr>`).join('')}</tbody>
-   <tfoot><tr><th colspan="3">Family Total</th>${['15000','23600','26000','43500','48200','48400','48500'].map(c=>`<th class="num">${fmtOpt(lineTotal(c))}</th>`).join('')}</tr></tfoot>
+    <td class="num">${cf&&(cf.totalAvailable>0||cf.outstanding>0)?fmt(cf.outstanding):'<small>—</small>'}</td>
+   </tr>`;}).join('')}</tbody>
+   <tfoot><tr><th colspan="3">Family Total</th>${['15000','23600','26000','43500','48200','48400','48500'].map(c=>`<th class="num">${fmtOpt(lineTotal(c))}</th>`).join('')}<th class="num">${(()=>{const t=members.reduce((s,{entry})=>s+(entry.draft?computeTuitionCarryforward_(entry.draft).outstanding:0),0);return t>0?fmt(Math.round(t*100)/100):'—';})()}</th></tr></tfoot>
   </table></div>
   <div class="t1-line-filters" style="margin:.75rem 0">
    <span class="t1-line-filter-label">Show lines:</span>
@@ -4973,6 +5017,8 @@ function init(){
  if(e.target.matches('[data-token]')){
   token=e.target.value;
   if(rememberToken)storeToken(token);
+ }else if(e.target.dataset.tuitionCf!==undefined){
+  saveTuitionCf_(draft,e.target.value);
  }else if(e.target.dataset.medField!==undefined){
   const idx=Number(e.target.dataset.medRow);
   if(_medRows[idx]){_medRows[idx][e.target.dataset.medField]=e.target.type==='checkbox'?e.target.checked:e.target.value;saveMedRows_(draft);}
@@ -4981,6 +5027,12 @@ function init(){
  host.onchange = async e => {
   const t = e.target;
   try {
+    if (t.dataset.tuitionCf !== undefined) {
+      saveTuitionCf_(draft, t.value);
+      render();
+      return;
+    }
+
     if (t.dataset.spOpt !== undefined) {
       const k = t.dataset.spOpt;
       if (k === 'a') _spOptA = t.value;
