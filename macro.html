@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.8.0">
+  <meta name="version" content="1.8.1">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -145,6 +145,53 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+      position: relative;
+    }
+    .pos-guide-popover {
+      display: none;
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      width: min(640px, 92vw);
+      z-index: 60;
+      background: #0d1d3a;
+      border: 1px solid #3c69a8;
+      border-radius: 8px;
+      padding: 12px 14px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+    }
+    .pos-guide-popover h4 {
+      margin: 0 0 8px;
+      font-size: 0.85em;
+      color: #64b5f6;
+      letter-spacing: 0.02em;
+    }
+    .pos-guide-popover table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.74em;
+      line-height: 1.4;
+    }
+    .pos-guide-popover th,
+    .pos-guide-popover td {
+      border: 1px solid #1e4278;
+      padding: 6px 8px;
+      text-align: left;
+      vertical-align: top;
+      color: #dce7f5;
+    }
+    .pos-guide-popover th {
+      background: #132a52;
+      color: #fff;
+      font-weight: 600;
+    }
+    .pos-guide-popover tr:nth-child(even) td {
+      background: rgba(19, 42, 82, 0.35);
+    }
+    .card:hover .pos-guide-popover,
+    .card:focus-within .pos-guide-popover {
+      display: block;
     }
     .card-head {
       display: flex;
@@ -913,7 +960,7 @@
   };
 
   var CATEGORIES = ['All', 'Inflation & Rates', 'Growth & Energy', 'Liquidity & Debt', 'Canada', 'China', 'Positioning', 'AI & Gold'];
-  var CARD_ORDER = ['pce', 'fed', 'ust', 'credit_spread', 'gdp', 'ai_capex', 'debt', 'spread_useu', 'oil', 'ca_rates', 'ca_cpi', 'ca_yield', 'ca_unemp', 'china_m', 'china_demand', 'positioning', 'gold_cb'];
+  var CARD_ORDER = ['positioning', 'pce', 'fed', 'ust', 'credit_spread', 'gdp', 'ai_capex', 'debt', 'spread_useu', 'oil', 'ca_rates', 'ca_cpi', 'ca_yield', 'ca_unemp', 'china_m', 'china_demand', 'gold_cb'];
   var activeCategory = 'All';
   var editingKey = null;
   var state = loadState();
@@ -1493,16 +1540,21 @@
       var spreadPctPos = spread === null ? 50 : Math.max(4, Math.min(96, ((spread + 30) / 60) * 100));
       var bofaPctPos = bofa === null ? 50 : Math.max(4, Math.min(96, ((bofa - 2.5) / 4.0) * 100));
 
+      var guidePopover = '<div class="pos-guide-popover">' +
+        '<h4>Quick Assessment of Each</h4>' +
+        '<table>' +
+          '<thead><tr><th>Indicator</th><th>What it actually measures</th><th>Strength</th><th>Main Limitation</th></tr></thead>' +
+          '<tbody>' +
+            '<tr><td><strong>BofA FMS Cash Rule (&le; 4%)</strong></td><td>Institutional positioning / &ldquo;dry powder&rdquo;</td><td>Good <strong>asymmetry warning</strong> &mdash; when managers are fully invested, positive surprises have less fuel and negative surprises hurt more</td><td><strong>Poor timing tool:</strong> markets can stay fully invested and grind higher for months; only 5 extreme readings since 1998 makes it statistically noisy</td></tr>' +
+            '<tr><td><strong>AAII Bull&ndash;Bear Spread</strong></td><td>Retail investor sentiment (weekly survey)</td><td>Useful at <strong>extreme readings</strong> (4-week spread &lt; &minus;10% or very high bullishness) as a contrarian 6&ndash;12 month indicator</td><td><strong>Noisy in the middle</strong> &mdash; a reading near 0 (like &minus;1) has virtually no predictive edge</td></tr>' +
+            '<tr><td><strong>Zweig Breadth Thrust (ZBT)</strong></td><td>Short-term momentum shock (10-day EMA of NYSE advancers/total jumping from &lt;40% to &gt;61.5%)</td><td>Strong historical follow-through (1&ndash;12 months) after <strong>oversold washouts / V-bottom reversals</strong></td><td><strong>Very rare</strong> and small sample; not firing tells you <em>nothing</em> bearish &mdash; it only adds conviction when it <em>does</em> fire</td></tr>' +
+          '</tbody>' +
+        '</table>' +
+      '</div>';
+
       return '<div class="viz-box">' +
-        '<div class="viz-caption"><span>Positioning, Sentiment &amp; Breadth</span><span>Click <b>Edit</b> to update</span></div>' +
+        '<div class="viz-caption"><span>Positioning, Sentiment &amp; Breadth</span><span>Hover card for guide &middot; <b>Edit</b> to update</span></div>' +
         '<div style="display:grid;gap:8px;font-size:0.8em;">' +
-          '<div style="background:#0c1933;border:1px solid #1e4278;border-radius:6px;padding:7px 9px;">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-              '<span><strong>Zweig Breadth Thrust</strong>' + (isSet(item.zbtUpDayPct) ? ' <span style="color:#9eb0c8;">(Up day: ' + num(item.zbtUpDayPct, 1) + '%)</span>' : '') + '</span>' +
-              '<strong class="' + zbtCls + '">' + esc(zbtTag) + '</strong>' +
-            '</div>' +
-            '<div style="color:#9eb0c8;font-size:0.9em;margin-top:2px;">16 thrusts since 2010: SPY higher 81.2% at 1M (+2.4%) &amp; 3M (+6.6%)</div>' +
-          '</div>' +
           '<div style="background:#0c1933;border:1px solid #1e4278;border-radius:6px;padding:7px 9px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;">' +
               '<span><strong>BofA FMS Cash Rule</strong> ' + (bofa !== null ? '(' + num(bofa, 1) + '%)' : '') + '</span>' +
@@ -1523,8 +1575,15 @@
             '</div>' +
             '<div style="display:flex;justify-content:space-between;color:#9eb0c8;font-size:0.85em;"><span>−30</span><span>&lt;−10 Bearish (6M +9%)</span><span>0</span><span>+20+</span><span>+30</span></div>' +
           '</div>' +
+          '<div style="background:#0c1933;border:1px solid #1e4278;border-radius:6px;padding:7px 9px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+              '<span><strong>Zweig Breadth Thrust</strong>' + (isSet(item.zbtUpDayPct) ? ' <span style="color:#9eb0c8;">(Up day: ' + num(item.zbtUpDayPct, 1) + '%)</span>' : '') + '</span>' +
+              '<strong class="' + zbtCls + '">' + esc(zbtTag) + '</strong>' +
+            '</div>' +
+            '<div style="color:#9eb0c8;font-size:0.9em;margin-top:2px;">16 thrusts since 2010: SPY higher 81.2% at 1M (+2.4%) &amp; 3M (+6.6%)</div>' +
+          '</div>' +
         '</div>' +
-      '</div>';
+      '</div>' + guidePopover;
     }
 
     if (key === 'gold_cb') {
