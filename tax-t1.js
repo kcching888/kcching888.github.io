@@ -3662,8 +3662,29 @@ function hsbcTab(){
  }
  return `<p>Accepted HSBC foreign investment income is a named component of line 12100, separate from entered T5/T3 slips. Select the relevant payments, then accept the subtotal. Registered accounts and accounts not explicitly assigned to this taxpayer are not suggested. Gross CAD is used, not net dividend cash.</p>${candidates.map((g,i)=>{const c=draft.contributions.find(c=>c.id===g.id);return `<details open><summary>HSBC / ${esc(g.account)} — candidate gross ${fmt(g.amount)} CAD${g.missing?' · '+g.missing+' missing CAD amount(s) excluded':''}</summary><label><input type="checkbox" data-inv-hsbc-all="${i}"> Select all eligible rows in this account</label><div class="t1-scroll"><table><thead><tr><th>Include</th><th>Date</th><th>Symbol</th><th>Classification — verify</th><th>Gross CAD</th></tr></thead><tbody>${g.rows.map((r,j)=>{const allowed=hsbcRowAllowed(r),checked=c?.rowKeys?c.rowKeys.includes(rowKey(r,j)):allowed;return `<tr><td><input type="checkbox" data-inv-hsbc-row="${i}" data-row-index="${j}" ${allowed?'':'disabled'} ${allowed&&checked?'checked':''} aria-label="Select ${esc(r.date+' '+r.symbol)}"></td><td>${esc(r.date)}</td><td>${esc(r.symbol)}</td><td>${esc(r.classification)}</td><td>${fmt(r.grossCad)}</td></tr>`;}).join('')}</tbody></table></div><button type="button" data-inv-action="accept-hsbc" data-index="${i}" ${snapshot?.dividendError?'disabled':''}>Use/update selected HSBC component</button></details>`;}).join('')||'<p>No eligible HSBC accounts loaded. Refresh suggestions and verify account settings; this does not establish zero income.</p>'}<p>Known return-of-capital/capital-gain classifications and missing amounts cannot be selected. Other fund distributions still require your classification decision. The current dividend snapshot does not include HSBC interest: add verified HSBC interest in Other Income instead of assuming it is zero.</p>${componentTable('HSBC')}`;
 }
-function componentTable(kind){const rows=draft.contributions.map((c,index)=>({c,index})).filter(x=>x.c.kind===kind);return `<div class="t1-scroll"><table><thead><tr><th>Include</th><th>Component</th><th>T1 line</th><th>CAD</th><th>State</th><th>Action</th></tr></thead><tbody>${rows.map(({c,index})=>`<tr><td><input type="checkbox" data-inv-component-include="${index}" ${c.included?'checked':''} aria-label="Include ${esc(c.label)}"></td><td>${esc(c.label)}</td><td>${esc(componentTarget(c))}</td><td>${fmt(c.amount)}</td><td>${c.kind==='HSBC'?(candidates.some(g=>g.id===c.id&&g.snapshot===c.snapshot)?'Current accepted component':'Changed/unavailable — review'):'Manual component — verify no slip duplication'}</td><td><button type="button" data-inv-action="remove-component" data-index="${index}">Remove</button></td></tr>`).join('')||'<tr><td colspan="6">No components.</td></tr>'}</tbody></table></div>`;}
-function otherTab(){return `<p>Use this for supported amounts not already on an included slip or HSBC dividend component: for example, additional bank interest, HSBC interest, or a separately supported adjustment. Old manual components are retained here and still default to line 12100. Do not include a whole IBKR slip again after entering its boxes.</p><button type="button" data-inv-action="manual">Add other/manual component</button>${componentTable('MANUAL')}`;}
+function componentTable(kind){
+ const rows=draft.contributions.map((c,index)=>({c,index})).filter(x=>x.c.kind===kind);
+ const isManual=kind==='MANUAL';
+ let sub12100=0,sub12000=0;
+ if(isManual){
+  for(const {c} of rows){
+   if(!c.included||!Number.isFinite(c.amount))continue;
+   if(componentTarget(c)==='12000')sub12000+=c.amount;
+   else sub12100+=c.amount;
+  }
+ }
+ return `<div class="t1-scroll"><table class="t1-component-table"><thead><tr><th>Include</th><th>Component</th><th>T1 line</th><th class="num">CAD</th><th>State</th><th>Action</th></tr></thead><tbody>${rows.map(({c,index})=>isManual
+  ? `<tr>
+   <td><input type="checkbox" data-inv-component-include="${index}" ${c.included?'checked':''} aria-label="Include ${esc(c.label||'manual component')}"></td>
+   <td><input data-inv-component-index="${index}" data-inv-component-field="label" value="${esc(c.label)}" maxlength="1000" placeholder="e.g. HK Bank Interest" aria-label="Component label"></td>
+   <td><select data-inv-component-index="${index}" data-inv-component-field="target" aria-label="Target T1 line"><option value="12100" ${componentTarget(c)==='12100'?'selected':''}>12100</option><option value="12000" ${componentTarget(c)==='12000'?'selected':''}>12000</option></select></td>
+   <td class="num"><input data-inv-component-index="${index}" data-inv-component-field="amount" inputmode="decimal" value="${esc(Number.isFinite(c.amount)?c.amount:'')}" placeholder="0.00" aria-label="Component CAD amount"></td>
+   <td><small>Manual — verify no slip duplication</small></td>
+   <td><button type="button" data-inv-action="remove-component" data-index="${index}">Remove</button></td>
+  </tr>`
+  : `<tr><td><input type="checkbox" data-inv-component-include="${index}" ${c.included?'checked':''} aria-label="Include ${esc(c.label)}"></td><td>${esc(c.label)}</td><td>${esc(componentTarget(c))}</td><td class="num">${fmt(c.amount)}</td><td>${candidates.some(g=>g.id===c.id&&g.snapshot===c.snapshot)?'Current accepted component':'Changed/unavailable — review'}</td><td><button type="button" data-inv-action="remove-component" data-index="${index}">Remove</button></td></tr>`).join('')||'<tr><td colspan="6">No components.</td></tr>'}</tbody>${isManual&&rows.length?`<tfoot><tr><th colspan="3" scope="row">Included subtotal${sub12000>0?' (12100: CAD '+fmt(sub12100)+' · 12000: CAD '+fmt(sub12000)+')':' (Line 12100)'}</th><td class="num"><strong>${fmt(sub12100+sub12000)}</strong></td><td colspan="2"><small>Click Line Summary to apply</small></td></tr></tfoot>`:''}</table></div>`;
+}
+function otherTab(){return `<p>Use this for supported amounts not already on an included slip (for example, bank interest, HSBC interest, or a separately supported adjustment). Edit any row directly below, then open <strong>Line Summary</strong> to apply the combined total to Line 12000 / 12100.</p><div class="t1-controls"><button type="button" data-inv-action="manual">+ Add other/manual component</button><button type="button" data-inv-action="tab" data-index="4">Open Line Summary to apply →</button></div>${componentTable('MANUAL')}`;}
 function summaryTab(){const x=investmentSummary(draft,candidates,!!snapshot);return `<p>These are proposed totals, not automatically confirmed T1 amounts. Slips are the primary inputs for IBKR; imported IBKR dividends are not added. HSBC accepted components are added to 12100 once. Review the entire breakdown before applying.</p><div class="t1-scroll"><table><thead><tr><th>Destination</th><th>Component</th><th>CAD</th></tr></thead><tbody>${x.rows.map(r=>`<tr><td>${esc(r.line)}</td><td>${esc(r.label)}</td><td>${fmt(r.amount)}</td></tr>`).join('')||'<tr><td colspan="3">No included amounts. A proposed zero is not evidence that all income is covered.</td></tr>'}</tbody></table></div><dl><dt>Proposed line 12000</dt><dd>${fmt(x.totals['12000'])}</dd><dt>Supporting line 12010 subset — entered slips only (not added again)</dt><dd>${fmt(x.totals['12010'])}</dd><dt>Current draft line 12000</dt><dd>${fmt(draft.lines['12000']?.amount)}</dd><dt>Proposed line 12100 — including HSBC components</dt><dd>${fmt(x.totals['12100'])}</dd><dt>Current draft line 12100</dt><dd>${fmt(draft.lines['12100']?.amount)}</dd><dt>Dividend credit support for 40425</dt><dd>${fmt(x.totals['40425'])}</dd><dt>Foreign tax paid support — NOT automatically 40500</dt><dd>${fmt(x.totals.foreignTaxPaid)}</dd></dl><label><input type="checkbox" data-inv-duplicate-reviewed ${draft.slipReviewConfirmed?'checked':''}> I reviewed manual/legacy components and excluded amounts already represented by the included slips</label><h4>Before applying</h4><ul>${x.blockers.map(n=>`<li>${esc(n)}</li>`).join('')||'<li>No input blockers detected. Verify all sources and applicable tax treatment.</li>'}${x.notices.map(n=>`<li>${esc(n)}</li>`).join('')}</ul><button type="button" data-inv-action="apply-lines" ${x.blockers.length?'disabled':''}>Apply 12000 and 12100 to T1 draft</button><button type="button" data-inv-action="apply-credit" ${x.blockers.length?'disabled':''}>Apply dividend-credit support to 40425</button><button type="button" data-inv-action="export-breakdown">Export investment breakdown CSV</button><p>Applying REPLACES the whole selected line amounts and marks them ENTERED, not CONFIRMED. Empty sources require explicit zero confirmation; prior amounts are never added on top. Other interest/income, all relevant slips and conditional boxes still need review.</p>`;}
 function installInvestmentEvents(){
  host.addEventListener('input',e=>{const t=e.target;if(t.dataset.invCustomIndex!==undefined){if(!slipEditor)return;e.stopImmediatePropagation();if(!Array.isArray(slipEditor.customBoxes))slipEditor.customBoxes=[];const row=slipEditor.customBoxes[Number(t.dataset.invCustomIndex)];if(row){row[t.dataset.invCustomField]=t.value;slipEditorDirty=true;touch();}return;}if(t.dataset.invField===undefined&&t.dataset.invBox===undefined)return;if(!slipEditor)return;e.stopImmediatePropagation();if(t.dataset.invBox!==undefined){slipEditor.boxes[t.dataset.invBox]=t.value;}else slipEditor[t.dataset.invField]=t.type==='checkbox'?t.checked:t.value;slipEditorDirty=true;touch();},true);
@@ -3674,6 +3695,20 @@ function installInvestmentEvents(){
    if(t.dataset.invHsbcRow!==undefined){e.stopImmediatePropagation();return;}
    if(t.dataset.invHsbcAll!==undefined){e.stopImmediatePropagation();host.querySelectorAll('[data-inv-hsbc-row="'+t.dataset.invHsbcAll+'"]').forEach(c=>{if(!c.disabled)c.checked=t.checked;});return;}
    if(t.dataset.invInclude!==undefined){e.stopImmediatePropagation();draft.slips[Number(t.dataset.invInclude)].included=t.checked;draft.slipReviewConfirmed=false;touch();render();return;}
+   if(t.dataset.invComponentField!==undefined){
+    e.stopImmediatePropagation();
+    const idx=Number(t.dataset.invComponentIndex);
+    const comp=draft.contributions[idx];
+    if(!comp||comp.kind!=='MANUAL')return;
+    const field=t.dataset.invComponentField;
+    if(field==='label'){comp.label=String(t.value||'').slice(0,1000);}
+    else if(field==='target'){if(!['12000','12100'].includes(t.value))throw Error('Choose 12000 or 12100.');comp.target=t.value;}
+    else if(field==='amount'){const n=parseMoney(t.value);comp.amount=n===null?0:n;}
+    draft.slipReviewConfirmed=false;
+    touch();
+    render();
+    return;
+   }
    if(t.dataset.invComponentInclude!==undefined){e.stopImmediatePropagation();draft.contributions[Number(t.dataset.invComponentInclude)].included=t.checked;draft.slipReviewConfirmed=false;touch();render();return;}
    if(t.matches('[data-inv-duplicate-reviewed]')){e.stopImmediatePropagation();draft.slipReviewConfirmed=t.checked;touch();render();return;}
    if(t.matches('[data-import]')&&(slipEditorDirty||dispositionDirty)){e.stopImmediatePropagation();t.value='';throw Error('Save or cancel the open slip/transaction form before restoring a draft.');}
@@ -3716,7 +3751,15 @@ function installInvestmentEvents(){
     if(!confirm('Use '+chosen.length+' selected HSBC payment(s) for '+g.account+', '+fmt(amount)+' CAD, as a line 12100 component?\nConfirm all selected payments are taxable foreign investment income, not return of capital or another income type. This replaces this account’s existing component. Excluded or missing payments and interest still need separate review.'))return;
     const c={id:g.id,label:'HSBC / '+g.account+' — '+chosen.length+' selected foreign-income payments',kind:'HSBC',account:g.account,amount,snapshot:g.snapshot,included:true,target:'12100',rowKeys:chosen.map(i=>rowKey(g.rows[i],i))},i=draft.contributions.findIndex(c=>c.id===g.id);if(i<0)draft.contributions.push(c);else draft.contributions[i]=c;draft.slipReviewConfirmed=false;touch();
    }
-   if(a==='manual'){const label=prompt('Source label, e.g. HSBC interest, bank interest, or supported taxable Canadian dividend amount:');if(!label)return;const target=prompt('Destination: 12000 or 12100?','12100');if(target===null)return;if(!['12000','12100'].includes(target.trim()))throw Error('Choose 12000 or 12100.');const raw=prompt('CAD amount (not already included on an entered slip):');if(raw===null)return;const amount=parseMoney(raw);if(amount===null)throw Error('Amount required.');draft.contributions.push({id:'manual:'+Date.now()+':'+Math.random().toString(36).slice(2,8),label,kind:'MANUAL',account:'',amount,snapshot:'',included:true,target:target.trim()});draft.slipReviewConfirmed=false;touch();}
+   if(a==='manual'){
+    draft.contributions.push({id:'manual:'+Date.now()+':'+Math.random().toString(36).slice(2,8),label:'',kind:'MANUAL',account:'',amount:0,snapshot:'',included:true,target:'12100'});
+    draft.slipReviewConfirmed=false;
+    touch();
+    render();
+    const idx=draft.contributions.length-1;
+    host.querySelector(`[data-inv-component-index="${idx}"][data-inv-component-field="label"]`)?.focus?.();
+    return;
+   }
    if(a==='remove-component'){if(confirm('Remove this component? Imported records are unchanged.')){draft.contributions.splice(Number(b.dataset.index),1);draft.slipReviewConfirmed=false;touch();}}
    if(a==='apply-lines'||a==='apply-credit'){
     const x=investmentSummary(draft,candidates,!!snapshot);if(x.blockers.length)throw Error(x.blockers.join(' '));const targets=a==='apply-lines'?['12000','12100']:['40425'];
