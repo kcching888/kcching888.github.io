@@ -1461,6 +1461,146 @@ let draft=blank(),revision=0,dirty=false,token,host,snapshot=null,candidates,bus
 let rememberToken=false;
 let autoLoadAttempted=false;
 let lineFilter='ALL';
+let familySummaryView=false;
+let familySummaryFilter='ALL';
+let _familyDraftCache={};
+let _familySummaryLoading=false;
+const FAMILY_SUMMARY_KEY_LINES=['10100','11900','12000','12100','12600','12700','13000','13010','15000','23600','25300','26000','30000','31200','31260','32300','32400','33200','34900','35000','40425','40500','42000','42800','43500','43700','48200','48400','48500'];
+
+function familySummaryKey_(year,id){
+ return Number(year)+':'+String(id||'').toLowerCase();
+}
+function getMemberDraftForSummary_(m){
+ if(m.id===draft.taxpayer.id){
+  return {draft,revision,state:'ACTIVE',dirty,error:''};
+ }
+ const cached=_familyDraftCache[familySummaryKey_(draft.year,m.id)];
+ if(cached)return cached;
+ return {draft:null,revision:0,state:'UNLOADED',dirty:false,error:''};
+}
+async function loadAllFamilyDrafts_(force=false){
+ const url=backendUrl();
+ if(!url||!token){
+  message='Enter your write token (and ensure Apps Script URL is set) to load other family members from Sheets.';
+  render();
+  return;
+ }
+ if(_familySummaryLoading)return;
+ _familySummaryLoading=true;
+ message='Loading saved '+draft.year+' drafts for all family members…';
+ render();
+ let loaded=0,empty=0,failed=0;
+ try{
+  const others=familyProfiles.filter(m=>m.id!==draft.taxpayer.id);
+  for(const m of others){
+   const key=familySummaryKey_(draft.year,m.id);
+   if(!force&&_familyDraftCache[key]&&_familyDraftCache[key].state!=='ERROR')continue;
+   try{
+    const resp=await fetch(url,{
+     method:'POST',
+     headers:{'Content-Type':'text/plain;charset=utf-8'},
+     body:JSON.stringify({action:'getT1PreparationDraft',writeToken:token,taxpayerId:m.id,year:draft.year})
+    });
+    const data=await resp.json();
+    if(!resp.ok||!data.success)throw Error(data.error||'Request failed');
+    if(data.draft){
+     const valid=validateDraft(data.draft);
+     migrateInvestment(valid);
+     _familyDraftCache[key]={draft:valid,revision:data.revision||0,state:'OK',dirty:false,error:''};
+     loaded++;
+    }else{
+     _familyDraftCache[key]={draft:null,revision:0,state:'EMPTY',dirty:false,error:''};
+     empty++;
+    }
+   }catch(err){
+    _familyDraftCache[key]={draft:null,revision:0,state:'ERROR',dirty:false,error:err.message||'Failed'};
+    failed++;
+   }
+  }
+  message='Family summary updated for '+draft.year+': '+loaded+' saved draft(s) loaded'+(empty?', '+empty+' empty':'')+(failed?', '+failed+' error(s)':'')+'.';
+ }finally{
+  _familySummaryLoading=false;
+  render();
+ }
+}
+function familySummaryRows_(){
+ const members=familyProfiles.map(m=>({m,entry:getMemberDraftForSummary_(m)}));
+ return LINES.filter(([c])=>{
+  if(familySummaryFilter==='KEY')return FAMILY_SUMMARY_KEY_LINES.includes(c);
+  if(familySummaryFilter==='NONZERO'){
+   return members.some(({entry})=>{
+    const l=entry.draft?.lines?.[c];
+    if(!l)return false;
+    return (l.amount!==null&&l.amount!==undefined&&Number(l.amount)!==0)||l.status==='CONFIRMED';
+   });
+  }
+  return true;
+ });
+}
+function familySummaryUI(){
+ const members=familyProfiles.map(m=>({m,entry:getMemberDraftForSummary_(m)}));
+ const statusPill=entry=>{
+  if(entry.state==='ACTIVE')return `<span class="cra-pill cra-pill-ok">Active${entry.dirty?' (unsaved)':''}</span>`;
+  if(entry.state==='OK')return `<span class="cra-pill cra-pill-ok">Rev ${entry.revision}</span>`;
+  if(entry.state==='EMPTY')return `<span class="cra-pill cra-pill-warn">No draft</span>`;
+  if(entry.state==='ERROR')return `<span class="cra-pill cra-pill-bad" title="${esc(entry.error)}">Error</span>`;
+  return `<span class="cra-pill cra-pill-warn">Not loaded</span>`;
+ };
+ const lineCell=(d,c)=>{
+  if(!d)return '<td class="num"><small>—</small></td>';
+  const l=d.lines?.[c];
+  if(!l||l.amount===null||l.amount===undefined)return '<td class="num"><small>—</small></td>';
+  const short=l.status==='CONFIRMED'?'C':l.status==='NA'?'N/A':l.status==='ENTERED'?'E':'';
+  return `<td class="num">${fmt(Number(l.amount))}${short?` <small class="t1-fs-st" title="${esc(l.status)}">${short}</small>`:''}</td>`;
+ };
+ const lineTotal=c=>{
+  let sum=0,any=false;
+  for(const {entry} of members){
+   const amt=entry.draft?.lines?.[c]?.amount;
+   if(amt!==null&&amt!==undefined&&Number.isFinite(Number(amt))){sum+=Number(amt);any=true;}
+  }
+  return any?Math.round(sum*100)/100:null;
+ };
+ const rows=familySummaryRows_();
+ const fmtOpt=v=>v===null?'—':fmt(v);
+ return `<section class="t1-family-summary" id="t1-family-summary">
+  <div class="t1-header-row">
+   <h3>Family Tax Summary — All Members (${draft.year})</h3>
+   <div class="t1-controls">
+    <button type="button" data-action="family-summary-refresh" ${_familySummaryLoading?'disabled':''}>${_familySummaryLoading?'Loading…':'Refresh all from Sheets'}</button>
+    <button type="button" data-action="family-summary-csv">Export Family CSV</button>
+    <button type="button" data-action="print">Print</button>
+   </div>
+  </div>
+  <p><small>Shows the live in-memory draft for the active taxpayer (<strong>${esc(draft.taxpayer.name)}</strong>) alongside saved Google Sheets drafts for every other member in your family list for <strong>${draft.year}</strong>. Status tags: <strong>C</strong> = Confirmed, <strong>E</strong> = Entered, <strong>N/A</strong> = Zero / Not applicable.</small></p>
+  <h4>Member overview (${draft.year})</h4>
+  <div class="t1-scroll"><table>
+   <thead><tr><th>Member</th><th>Prov</th><th>Draft status</th><th class="num">15000 Total Inc</th><th class="num">23600 Net Inc</th><th class="num">26000 Taxable</th><th class="num">43500 Payable</th><th class="num">48200 Credits</th><th class="num">48400 Refund</th><th class="num">48500 Owing</th></tr></thead>
+   <tbody>${members.map(({m,entry})=>`<tr>
+    <td><strong>${esc(m.name)}</strong><br><small>${esc(m.relation||'Family member')}</small></td>
+    <td>${esc(entry.draft?.province||'—')}</td>
+    <td>${statusPill(entry)}</td>
+    ${['15000','23600','26000','43500','48200','48400','48500'].map(c=>lineCell(entry.draft,c)).join('')}
+   </tr>`).join('')}</tbody>
+   <tfoot><tr><th colspan="3">Family Total</th>${['15000','23600','26000','43500','48200','48400','48500'].map(c=>`<th class="num">${fmtOpt(lineTotal(c))}</th>`).join('')}</tr></tfoot>
+  </table></div>
+  <div class="t1-line-filters" style="margin:.75rem 0">
+   <span class="t1-line-filter-label">Show lines:</span>
+   <button type="button" data-action="family-summary-filter" data-filter="ALL" aria-pressed="${familySummaryFilter==='ALL'}">All lines (${LINES.length})</button>
+   <button type="button" data-action="family-summary-filter" data-filter="NONZERO" aria-pressed="${familySummaryFilter==='NONZERO'}">Non-zero / Confirmed</button>
+   <button type="button" data-action="family-summary-filter" data-filter="KEY" aria-pressed="${familySummaryFilter==='KEY'}">Key lines (${FAMILY_SUMMARY_KEY_LINES.length})</button>
+  </div>
+  <div class="t1-scroll"><table>
+   <thead><tr><th>Line</th><th>Description</th>${members.map(({m})=>`<th class="num">${esc(m.name)}</th>`).join('')}<th class="num">Family Total</th></tr></thead>
+   <tbody>${rows.map(([c,label])=>`<tr>
+    <td><strong>${c}</strong></td>
+    <td>${esc(label)}</td>
+    ${members.map(({entry})=>lineCell(entry.draft,c)).join('')}
+    <td class="num"><strong>${fmtOpt(lineTotal(c))}</strong></td>
+   </tr>`).join('')||`<tr><td colspan="${members.length+3}">No lines match this filter.</td></tr>`}</tbody>
+  </table></div>
+ </section>`;
+}
 let step2CalcView='none';
 const ft25OpenSteps=new Set(['A','B','C','D']);
 const TOKEN_STORAGE_PREFIX='t1WriteToken:';
@@ -4339,12 +4479,12 @@ function render(){if(!host)return;migrateInvestment(draft);syncTuitionTransferCa
   </div>
   <p role="status" data-t1-message>${esc(message)} ${dirty?'Unsaved changes.':''} Revision ${revision}. ${done}/${LINES.length} listed lines confirmed or explicitly zero.</p>
   ${nextStepBanner()}
-  <nav class="t1-steps">${steps.map((s,i)=>`<button type="button" data-action="step" data-index="${i}" ${draft.step===i?'aria-current="step"':''}>${i+1}. ${esc(s)}${esc(stepBadge(i))}</button>`).join('')}</nav>
- 
+  <nav class="t1-steps">${steps.map((s,i)=>`<button type="button" data-action="step" data-index="${i}" ${!familySummaryView&&draft.step===i?'aria-current="step"':''}>${i+1}. ${esc(s)}${esc(stepBadge(i))}</button>`).join('')}<button type="button" data-action="family-summary-tab" ${familySummaryView?'aria-current="step"':''}>8. Family summary (${familyProfiles.length})</button></nav>
+ ${familySummaryView?familySummaryUI():`
  ${draft.step===0?`<div class="t1-profile"><label>Province/territory at year-end<select data-province>${provinces.map(p=>`<option value="${p}" ${p===draft.province?'selected':''}>${p||'Select — not assumed'}</option>`).join('')}</select></label><label><input type="checkbox" data-province-confirmed ${draft.provinceConfirmed?'checked':''}>Province confirmed for this year</label><label>Residency / part-year / other profile notes<textarea data-residency>${esc(draft.residencyNote)}</textarea></label><label><input type="checkbox" data-profile-confirmed ${draft.profileConfirmed?'checked':''}>I have reviewed the taxpayer/year/province and applicable residency facts</label><p>No SIN or account password is required. Earlier years do not inherit 2025 tax rules or province. For 2021, review part-year residency and opening investment basis separately.</p></div>`:''}
  ${draft.step===1?investments():''}
  ${draft.step>0?(()=>{const stepRows=LINES.filter(x=>x[2]===draft.step);const filtered=stepRows.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot)));return `${draft.step===3?step4ParamsBar():draft.step===4?step5CalcBar_():''}${lineFilterBar(stepRows)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description / guidance</th><th>Amount CAD</th><th>Status</th><th>Source / note</th></tr></thead><tbody>${filtered.map(row).join('')||'<tr><td colspan="5">No lines match this status filter on this step.</td></tr>'}</tbody></table></div>`;})():''}
- ${draft.step===2?step2CalculatorsUI():''}${draft.step===6?`<button type="button" data-action="refund">Suggest refund / balance from confirmed 43500 and 48200</button><p>This is arithmetic only, not tax payable calculation. Both totals must come from a complete return or supporting software/schedules.</p><label><input type="checkbox" data-other-reviewed ${draft.otherLinesReviewed?'checked':''}>Other applicable return lines and schedules have been reviewed outside this abbreviated panel</label><label>Other lines / schedule references<textarea data-other-note>${esc(draft.otherLinesNote)}</textarea></label><h3>Outstanding checks</h3><ul>${w.map(x=>`<li>${esc(x)}</li>`).join('')||'<li>Listed worksheet checks complete. This is not a certification that the return is correct or ready to file.</li>'}</ul><details open><summary>All requested T1 lines</summary>${lineFilterBar(LINES)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description</th><th>CAD</th><th>Status</th><th>Source</th></tr></thead><tbody>${LINES.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot))).map(([c,l])=>{const st=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(l)}</td><td>${fmt(draft.lines[c]?.amount)}</td><td>${statusBadge(st)}</td><td>${esc(draft.lines[c]?.source||'')}</td></tr>`;}).join('')||'<tr><td colspan="5">No lines match this status filter.</td></tr>'}</tbody></table></div></details>`:''}<div class="t1-controls"><button type="button" data-action="back" ${draft.step===0?'disabled':''}>Back</button><button type="button" data-action="next" ${draft.step===6?'disabled':''}>Next</button></div>`;
+ ${draft.step===2?step2CalculatorsUI():''}${draft.step===6?`<button type="button" data-action="refund">Suggest refund / balance from confirmed 43500 and 48200</button><p>This is arithmetic only, not tax payable calculation. Both totals must come from a complete return or supporting software/schedules.</p><label><input type="checkbox" data-other-reviewed ${draft.otherLinesReviewed?'checked':''}>Other applicable return lines and schedules have been reviewed outside this abbreviated panel</label><label>Other lines / schedule references<textarea data-other-note>${esc(draft.otherLinesNote)}</textarea></label><h3>Outstanding checks</h3><ul>${w.map(x=>`<li>${esc(x)}</li>`).join('')||'<li>Listed worksheet checks complete. This is not a certification that the return is correct or ready to file.</li>'}</ul><details open><summary>All requested T1 lines</summary>${lineFilterBar(LINES)}<div class="t1-scroll"><table><thead><tr><th>Line</th><th>Description</th><th>CAD</th><th>Status</th><th>Source</th></tr></thead><tbody>${LINES.filter(([c])=>matchesLineFilter(statusOf(draft,c,candidates,!!snapshot,snapshot))).map(([c,l])=>{const st=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(l)}</td><td>${fmt(draft.lines[c]?.amount)}</td><td>${statusBadge(st)}</td><td>${esc(draft.lines[c]?.source||'')}</td></tr>`;}).join('')||'<tr><td colspan="5">No lines match this status filter.</td></tr>'}</tbody></table></div></details>`:''}<div class="t1-controls"><button type="button" data-action="back" ${draft.step===0?'disabled':''}>Back</button><button type="button" data-action="next" ${draft.step===6?'disabled':''}>Next</button></div>`}`;
 }
 function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
 async function request(action){const url=snapshot?.url||localStorage.getItem('ibkr_gas_url');if(!url)throw Error('Backend URL unavailable. Load investment data or configure your existing Apps Script URL.');if(!token)throw Error('Enter the existing readiness write token first.');const response=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,writeToken:token,taxpayerId:draft.taxpayer.id,year:draft.year,...(action==='saveT1PreparationDraft'?{draft,expectedRevision:revision}:{})})});const data=await response.json();if(!response.ok||!data.success)throw Error(data.error||'T1 backend request failed.');return data;}
@@ -4750,7 +4890,22 @@ function init(){
  if(a==='t1436-zero'){if(!confirm('Set Line 25300 (Net capital losses of other years) to $0.00 / NOT APPLICABLE?'))return;draft.lines['25300']={...emptyLine(),...(draft.lines['25300']||{}),amount:0,status:'NA',source:'T1436 — no prior-year net capital losses claimed',basisHash:'',componentHash:''};touch();message='Line 25300 set to $0.00 (ZERO / NOT APPLICABLE). Save draft to persist.';render();return;}
  if(a==='t1436-apply'){const x=t1436Compute_(draft);if(!x.details.length)throw Error('Enter at least one unapplied net capital loss amount first.');const summary=x.details.map(d=>d.period+': $'+fmt(d.raw)+(d.factor!==1?' → $'+fmt(d.adjusted):'')).join(', ');if(!confirm('REPLACE Line 25300 with CAD '+fmt(x.suggestedClaim)+'?\n\nAdjusted loss pool: CAD '+fmt(x.adjustedPool)+'\nLine 12700 cap: CAD '+fmt(x.line12700)+'\nRemaining carryforward: CAD '+fmt(x.remaining)+'\nBreakdown: '+summary+'\n\nStatus becomes ENTERED (not CONFIRMED). Save draft explicitly.'))return;draft.lines['25300']={...emptyLine(),...(draft.lines['25300']||{}),amount:x.suggestedClaim,status:'ENTERED',source:'T1436 net capital loss carryforward ('+draft.year+')',note:'Applied $'+fmt(x.suggestedClaim)+' of $'+fmt(x.adjustedPool)+' adjusted loss(es) ['+summary+'] against Line 12700 ($'+fmt(x.line12700)+'). Remaining carryforward ≈ $'+fmt(x.remaining)+'.',basisHash:'',componentHash:''};touch();message='Line 25300 set to CAD '+fmt(x.suggestedClaim)+' (ENTERED). Review T2209 / Line 26000 and save the draft.';render();return;}
  if(a==='open-foreign'){draft.step=2;step2CalcView='foreign';touch();render();host.querySelector('#foreign-tax-v2')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
- if(a==='open-schedule'){draft.step=1;draft.investmentTab=8;touch();}if(a==='step'){draft.step=Number(b.dataset.index);touch();}if(a==='next'||a==='back'){draft.step=Math.max(0,Math.min(6,draft.step+(a==='next'?1:-1)));touch();}
+ if(a==='family-summary-tab'){familySummaryView=true;render();loadAllFamilyDrafts_(false);return;}
+ if(a==='family-summary-refresh'){await loadAllFamilyDrafts_(true);return;}
+ if(a==='family-summary-filter'){familySummaryFilter=b.dataset.filter||'ALL';render();return;}
+ if(a==='family-summary-csv'){
+  const q=v=>'"'+String(v??'').replace(/^[=+@\t\r\n-]/,"'$&").replace(/"/g,'""')+'"';
+  const members=familyProfiles.map(m=>({m,entry:getMemberDraftForSummary_(m)}));
+  const hdr=['Line','Description',...members.map(({m})=>m.name),'Family Total'];
+  const csvRows=[hdr,...LINES.map(([c,l])=>{
+   let sum=0,any=false;
+   const vals=members.map(({entry})=>{const amt=entry.draft?.lines?.[c]?.amount;if(amt!==null&&amt!==undefined&&Number.isFinite(Number(amt))){sum+=Number(amt);any=true;return Number(amt).toFixed(2);}return '';});
+   return [c,l,...vals,any?sum.toFixed(2):''];
+  })];
+  download('T1_Family_Summary_'+draft.year+'.csv','\uFEFF'+csvRows.map(r=>r.map(q).join(',')).join('\r\n'),'text/csv;charset=utf-8;');
+  return;
+ }
+ if(a==='open-schedule'){familySummaryView=false;draft.step=1;draft.investmentTab=8;touch();}if(a==='step'){familySummaryView=false;draft.step=Number(b.dataset.index);touch();}if(a==='next'||a==='back'){familySummaryView=false;draft.step=Math.max(0,Math.min(6,draft.step+(a==='next'?1:-1)));touch();}
  if(a==='switch'){const id=host.querySelector('[data-profile-id]').value.trim().toLowerCase(),name=host.querySelector('[data-profile-name]').value.trim(),year=Number(host.querySelector('[data-select-year]').value);await switchTaxpayerProfile(id,name,year);return;}
  if(a==='refresh'){refreshSuggestions();message='Investment suggestions refreshed; saved amounts were not overwritten.';}
 if(a==='forget'){
