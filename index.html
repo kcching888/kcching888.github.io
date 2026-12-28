@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta name="version" content="5.7.41">
+    <meta name="version" content="5.7.42">
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>eruda.init();</script>
     <meta charset="UTF-8">
@@ -1484,6 +1484,61 @@ if (reconcilePanel) {
         if(checkbox) checkbox.checked = localStorage.getItem('ibkr_autosync') === 'true';
     }
 
+    async function maybeAutoBuildDailyHistory_() {
+        if (!GAS_URL) return;
+        if (window.__autoBuildHistoryInFlight) return;
+        var dates = typeof window.__getLatestSourceDates === 'function' ? window.__getLatestSourceDates() : null;
+        if (!dates) return;
+        var latestSourceDate = [dates.IBKR || '', dates.HSBC || '', dates.WS || '']
+            .filter(Boolean)
+            .sort()
+            .pop() || '';
+        if (!latestSourceDate) return;
+        var latestHistoryDate = (allHistory || []).reduce(function(max, row) {
+            var d = String(row && (row.date || row.Date) || '').slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return max;
+            return d > max ? d : max;
+        }, '');
+        if (latestHistoryDate && latestHistoryDate >= latestSourceDate) return;
+        if (window.__autoBuildHistoryAttemptedFor === latestSourceDate) return;
+
+        window.__autoBuildHistoryInFlight = true;
+        window.__autoBuildHistoryAttemptedFor = latestSourceDate;
+        console.log('Auto-building DailyHistory: history=' + (latestHistoryDate || 'none') + ' < source=' + latestSourceDate);
+        var conn = $('connStat');
+        if (conn) {
+            conn.textContent = 'Auto-building History...';
+            conn.className = '';
+        }
+        try {
+            var res = await fetch(`${GAS_URL}?action=buildHistory`, {
+                method: 'GET',
+                mode: 'cors',
+                cache: 'no-cache',
+                redirect: 'follow'
+            });
+            if (!res.ok) throw new Error('Network response was not ok');
+            var result = await res.json();
+            if (!result || result.success !== true) {
+                throw new Error((result && result.error) || 'DailyHistory build failed');
+            }
+            console.log('Auto DailyHistory built successfully. Rows:', result.count || 0);
+            if (conn) {
+                conn.textContent = 'History updated (' + (result.count || 0) + ')';
+                conn.className = 'ok';
+            }
+            syncData();
+        } catch (err) {
+            console.error('Auto DailyHistory build error:', err);
+            if (conn) {
+                conn.textContent = 'Auto History build failed';
+                conn.className = 'err';
+            }
+        } finally {
+            window.__autoBuildHistoryInFlight = false;
+        }
+    }
+
     async function triggerDailyHistoryBuild() {
         if (!GAS_URL) {
             alert('Please configure Google Sheets URL in Settings first.');
@@ -1666,6 +1721,7 @@ function syncData() {
         updateAccountFilter();
         renderPortfolio();
         renderLatestUploadIndicator();
+        maybeAutoBuildDailyHistory_();
         
         if (portfolioSource === 'HSBC_REVIEW') {
             if (hsbcReview.loaded) {
@@ -8888,6 +8944,7 @@ window.addEventListener('load', function() {
         window.currentPrices = cached.prices;
         renderPortfolio();
         renderLatestUploadIndicator();
+        maybeAutoBuildDailyHistory_();
     }
 
     // 6. Check whether cached prices are expired
@@ -10067,12 +10124,32 @@ setPortfolioSource=function(value){var result=portBeforeCombinedSource(value);po
     var hsbcDate=latest(groups.HSBC),metadata=dayOf(window.hsbcLatestRecordDate);
     if(metadata>hsbcDate)hsbcDate=metadata;
     var dates={IBKR:latest(groups.IBKR),HSBC:hsbcDate,WS:latest(groups.WS)};
+    window.__latestSourceDates=dates;
     var html=['IBKR','HSBC','WS'].map(function(broker){
       return '<div class="latest-upload-row"><span class="latest-upload-label">'+broker+'</span>'+
         '<span class="latest-upload-date">'+(dates[broker]||'No records')+'</span></div>';
     }).join('');
     if(target.innerHTML!==html)target.innerHTML=html;
   }
+  window.__getLatestSourceDates=function(){
+    var rows=[].concat(typeof allTrades!=='undefined'?allTrades:[],
+      typeof allDivs!=='undefined'?allDivs:[],typeof allTransfers!=='undefined'?allTransfers:[],
+      typeof allFxTrades!=='undefined'?allFxTrades:[],typeof allInterest!=='undefined'?allInterest:[]);
+    var groups={IBKR:[],HSBC:[],WS:[]};
+    rows.forEach(function(row){
+      var broker=typeof wsBroker==='function'?wsBroker(row):String(row.broker||row.source||'IBKR').toUpperCase();
+      if(broker==='WEALTHSIMPLE'||broker==='WS')groups.WS.push(row);
+      else if(broker==='HSBC')groups.HSBC.push(row);
+      else if(broker==='IBKR')groups.IBKR.push(row);
+    });
+    groups.HSBC=groups.HSBC.concat(window.hsbcActiveTrades||[],window.hsbcDividends||[]);
+    if(typeof hsbcPortfolio!=='undefined'){
+      (hsbcPortfolio.accounts||[]).forEach(function(a){groups.HSBC=groups.HSBC.concat(a.trades||[],a.dividends||[]);});
+    }
+    var hsbcDate=latest(groups.HSBC),metadata=dayOf(window.hsbcLatestRecordDate);
+    if(metadata>hsbcDate)hsbcDate=metadata;
+    return {IBKR:latest(groups.IBKR),HSBC:hsbcDate,WS:latest(groups.WS)};
+  };
   // Header dates must use the full restored data, not temporarily broker-scoped arrays.
   var queued=false;
   function scheduleHeader(){
