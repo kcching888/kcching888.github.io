@@ -3215,12 +3215,19 @@ function sched9UI(){
 }
 
 let _ab428Overrides={
+  caregiverDepIncome:'',
+  caregiver58400:'',
   tuitionCarryforward:'0',
   donationsCredit:'',
   eligibleDiv:'',
   nonEligibleDiv:'',
   t2036Credit:'',
   otherCredits:'0'
+};
+const _AB_CAREGIVER_PARAMS={
+  2024:{base:32811,max:12669},
+  2025:{base:33467,max:12922},
+  2026:{base:34136,max:13180}
 };
 
 function ab428GetDivTotals_(d){
@@ -3273,11 +3280,16 @@ function ab428Compute_(d){
   const ab58120=lineAmt('30300');
   const ab58240=lineAmt('30800');
   const ab58300=lineAmt('31200');
+  const cgParams=_AB_CAREGIVER_PARAMS[Number(d.year)]||_AB_CAREGIVER_PARAMS[2025];
+  const cgIncomeRaw=String(_ab428Overrides.caregiverDepIncome??'').trim().replace(/,/g,'');
+  const cgDepIncome=cgIncomeRaw!==''&&Number.isFinite(Number(cgIncomeRaw))&&Number(cgIncomeRaw)>=0?round2(Number(cgIncomeRaw)):null;
+  const calcAb58400=cgDepIncome!==null?round2(Math.min(cgParams.max,Math.max(0,cgParams.base-cgDepIncome))):0;
+  const ab58400=round2(parseOpt(_ab428Overrides.caregiver58400,calcAb58400));
   const ab58560=parseOpt(_ab428Overrides.tuitionCarryforward,0);
   const ab58600=lineAmt('32400');
   const ab58640=lineAmt('32600');
   const ab58689=lineAmt('33200');
-  const creditBase=round2(abBpa+ab58120+ab58240+ab58300+ab58560+ab58600+ab58640+ab58689);
+  const creditBase=round2(abBpa+ab58120+ab58240+ab58300+ab58400+ab58560+ab58600+ab58640+ab58689);
   const baseCredits=round2(creditBase*creditRate);
 
   const don34900=sched9EligibleForAb428_(d);
@@ -3312,6 +3324,10 @@ function ab428Compute_(d){
     ab58120,
     ab58240,
     ab58300,
+    cgParams,
+    cgDepIncome,
+    calcAb58400,
+    ab58400,
     ab58560,
     ab58600,
     ab58640,
@@ -3361,6 +3377,7 @@ function ab428UI(){
       <tr><td>58120</td><td>Spouse / common-law partner amount (from 30300)</td><td class="num">${fmt(x.ab58120)}</td></tr>
       <tr><td>58240</td><td>CPP/QPP contributions (from 30800)</td><td class="num">${fmt(x.ab58240)}</td></tr>
       <tr><td>58300</td><td>EI premiums (from 31200)</td><td class="num">${fmt(x.ab58300)}</td></tr>
+      <tr><td>58400</td><td>Caregiver amount (optional — verify eligibility)<br><small>Dependant net income (Line 23600): <input data-ab428-field="caregiverDepIncome" inputmode="decimal" value="${esc(_ab428Overrides.caregiverDepIncome)}" placeholder="e.g. 25000" style="width:7rem" aria-label="Dependant net income for AB428 line 58400"> → min($${fmt(x.cgParams.max)}, max(0, $${fmt(x.cgParams.base)} − net income)) = $${fmt(x.calcAb58400)}</small></td><td class="num"><input data-ab428-field="caregiver58400" inputmode="decimal" value="${esc(_ab428Overrides.caregiver58400)}" placeholder="${x.calcAb58400.toFixed(2)}" aria-label="AB428 line 58400 caregiver amount"></td></tr>
       <tr><td>58560</td><td>Unused AB tuition carryforward (optional)</td><td class="num"><input data-ab428-field="tuitionCarryforward" inputmode="decimal" value="${esc(_ab428Overrides.tuitionCarryforward)}" aria-label="AB tuition carryforward"></td></tr>
       <tr><td>58600</td><td>Tuition transferred from child (from 32400)</td><td class="num">${fmt(x.ab58600)}</td></tr>
       <tr><td>58640</td><td>Amounts transferred from spouse (from 32600)</td><td class="num">${fmt(x.ab58640)}</td></tr>
