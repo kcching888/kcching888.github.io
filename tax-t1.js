@@ -1660,7 +1660,19 @@ function spousalOptimizerUI_(members){
   const n=Number(s);
   return Number.isFinite(n)&&n>=0?r2(n):fallback;
  };
- const autoMed=r2(spOptMemberMedGross_(dA)+spOptMemberMedGross_(dB));
+ const famRows=readStoredFamilyMedRows_(draft.year);
+ let sharedReceipts=0;
+ if(hasMedRowContent_(famRows)){
+  for(const r of famRows){
+   if(r.included===false)continue;
+   const n=Number(String(r.amount??'').replace(/,/g,''));
+   if(Number.isFinite(n)&&n>0)sharedReceipts+=n;
+  }
+ }
+ let t4b85A=0,t4b85B=0;
+ for(const s of activeSlips(dA).filter(s=>s.type==='T4'))t4b85A+=Number(s.boxes?.['85'])||0;
+ for(const s of activeSlips(dB).filter(s=>s.type==='T4'))t4b85B+=Number(s.boxes?.['85'])||0;
+ const autoMed=hasMedRowContent_(famRows)?r2(sharedReceipts+t4b85A+t4b85B):r2(spOptMemberMedGross_(dA)+spOptMemberMedGross_(dB));
  const autoDon=r2(spOptMemberDonBase_(dA)+spOptMemberDonBase_(dB));
  const tCache=readTuitionTransferCache_(draft.year);
  let autoTuition=0;
@@ -3322,18 +3334,29 @@ function t1436UI(){
  </section>`;
 }
 
-let _medRows=[{date:'',label:'',amount:''}];
+let _medRows=[{patient:'',date:'',label:'',amount:'',included:true}];
 const _MED_CAP_FALLBACK={2021:2421,2022:2479,2023:2635,2024:2759,2025:2834,2026:2905};
 
+function medFamilyStorageKey_(year){
+  return 't1MedRowsFamily:'+Number(year||2025);
+}
 function medStorageKey_(d){
   return 't1MedRows:'+String(d?.taxpayer?.id||'patrick').toLowerCase()+':'+Number(d?.year||2025);
 }
-function normalizeMedRows_(rows){
+function medPatientName_(val){
+  const s=String(val||'').trim();
+  if(!s)return 'Unassigned';
+  const m=familyProfiles.find(p=>p.id===s.toLowerCase()||p.name.toLowerCase()===s.toLowerCase());
+  return m?m.name:s;
+}
+function normalizeMedRows_(rows,defaultPatient=''){
   if(!Array.isArray(rows))return [];
   return rows.filter(r=>r&&typeof r==='object').map(r=>({
+    patient:String(r.patient||defaultPatient||'').trim(),
     date:String(r.date||'').slice(0,10),
     label:String(r.label||''),
-    amount:r.amount===null||r.amount===undefined?'':String(r.amount)
+    amount:r.amount===null||r.amount===undefined?'':String(r.amount),
+    included:r.included===undefined?true:Boolean(r.included)
   }));
 }
 function hasMedRowContent_(rows){
@@ -3341,18 +3364,28 @@ function hasMedRowContent_(rows){
 }
 function saveMedRows_(d){
   try{
-    localStorage.setItem(medStorageKey_(d),JSON.stringify(normalizeMedRows_(_medRows)));
+    localStorage.setItem(medFamilyStorageKey_(d?.year||draft.year),JSON.stringify(normalizeMedRows_(_medRows)));
   }catch(e){}
 }
-function readStoredMedRows_(d){
+function readStoredFamilyMedRows_(year){
   try{
-    const raw=localStorage.getItem(medStorageKey_(d));
+    const raw=localStorage.getItem(medFamilyStorageKey_(year));
     if(!raw)return null;
     const parsed=normalizeMedRows_(JSON.parse(raw));
     return parsed.length?parsed:null;
   }catch(e){return null;}
 }
-function parseMedRowsFromNote_(note){
+function readStoredMedRows_(d){
+  const fam=readStoredFamilyMedRows_(d?.year||draft.year);
+  if(fam)return fam;
+  try{
+    const raw=localStorage.getItem(medStorageKey_(d));
+    if(!raw)return null;
+    const parsed=normalizeMedRows_(JSON.parse(raw),d?.taxpayer?.id||'');
+    return parsed.length?parsed:null;
+  }catch(e){return null;}
+}
+function parseMedRowsFromNote_(note,defaultPatient=''){
   const s=String(note||'');
   const sep=s.indexOf(' | ');
   if(sep<0)return [];
@@ -3360,31 +3393,50 @@ function parseMedRowsFromNote_(note){
   if(!tail)return [];
   const out=[];
   for(const part of tail.split(';')){
-    const m=part.trim().match(/^(?:(\d{4}-\d{2}-\d{2})\s+)?(.*?):\s*\$([0-9,]+(?:\.[0-9]+)?)$/);
+    const m=part.trim().match(/^(?:(\d{4}-\d{2}-\d{2})\s+)?(?:\[([^\]]+)\]\s+)?(.*?):\s*\$([0-9,]+(?:\.[0-9]+)?)$/);
     if(m){
-      out.push({date:m[1]||'',label:m[2].trim(),amount:m[3].replace(/,/g,'')});
+      const rawPat=(m[2]||defaultPatient||'').trim();
+      const matched=familyProfiles.find(p=>p.id===rawPat.toLowerCase()||p.name.toLowerCase()===rawPat.toLowerCase());
+      out.push({patient:matched?matched.id:rawPat,date:m[1]||'',label:m[3].trim(),amount:m[4].replace(/,/g,''),included:true});
     }
   }
   return out;
 }
+function migrateLegacyMedRowsForYear_(year){
+  const collected=[];
+  try{
+    for(const m of familyProfiles){
+      const raw=localStorage.getItem('t1MedRows:'+m.id+':'+Number(year));
+      if(!raw)continue;
+      const rows=normalizeMedRows_(JSON.parse(raw),m.id).filter(r=>String(r.date||'').trim()||String(r.label||'').trim()||String(r.amount||'').trim());
+      collected.push(...rows);
+    }
+  }catch(e){}
+  return collected;
+}
 function loadMedRows_(d,preferNote=false){
-  const stored=readStoredMedRows_(d);
-  const fromNote=parseMedRowsFromNote_(d?.lines?.['33200']?.note);
-  if(preferNote&&fromNote.length){
-    _medRows=fromNote;
-    saveMedRows_(d);
+  const year=Number(d?.year||draft.year||2025);
+  const myId=String(d?.taxpayer?.id||'patrick').toLowerCase();
+  const famStored=readStoredFamilyMedRows_(year);
+  const fromNote=parseMedRowsFromNote_(d?.lines?.['33200']?.note,myId);
+  if(hasMedRowContent_(famStored)){
+    _medRows=famStored;
     return;
   }
-  if(hasMedRowContent_(stored)){
-    _medRows=stored;
-    return;
+  if(!preferNote){
+    const migrated=migrateLegacyMedRowsForYear_(year);
+    if(migrated.length){
+      _medRows=migrated;
+      saveMedRows_(d);
+      return;
+    }
   }
   if(fromNote.length){
     _medRows=fromNote;
     saveMedRows_(d);
     return;
   }
-  _medRows=stored&&stored.length?stored:[{date:'',label:'',amount:''}];
+  _medRows=famStored&&famStored.length?famStored:[{patient:myId,date:'',label:'',amount:'',included:true}];
 }
 
 function medCompute_(d){
@@ -3400,7 +3452,17 @@ function medCompute_(d){
     t4Box85+=Number(s.boxes['85'])||0;
   }
   t4Box85=round2(t4Box85);
-  const manualTotal=round2(_medRows.reduce((sum,r)=>sum+parseAmt(r.amount),0));
+  const byMember={};
+  let manualTotal=0;
+  for(const r of _medRows){
+    if(r.included===false)continue;
+    const amt=parseAmt(r.amount);
+    if(amt<=0)continue;
+    manualTotal+=amt;
+    const who=medPatientName_(r.patient);
+    byMember[who]=round2((byMember[who]||0)+amt);
+  }
+  manualTotal=round2(manualTotal);
   const totalExpenses=round2(t4Box85+manualTotal);
 
   const net23600=Math.max(0,Number(d.lines?.['23600']?.amount)||0);
@@ -3414,6 +3476,7 @@ function medCompute_(d){
   return {
     t4Box85,
     manualTotal,
+    byMember,
     totalExpenses,
     net23600,
     rate,
@@ -3428,12 +3491,21 @@ function medCompute_(d){
 function medUI(){
   const x=medCompute_(draft);
   const cur=draft.lines?.['33200']||emptyLine();
+  const memberEntries=Object.entries(x.byMember);
+  const patientOpts=selected=>{
+    const sel=String(selected||'').trim();
+    const list=familyProfiles.map(m=>`<option value="${esc(m.id)}" ${m.id===sel.toLowerCase()||m.name.toLowerCase()===sel.toLowerCase()?'selected':''}>${esc(m.name)}</option>`).join('');
+    const hasMatch=!sel||familyProfiles.some(m=>m.id===sel.toLowerCase()||m.name.toLowerCase()===sel.toLowerCase());
+    return `<option value="" ${!sel?'selected':''}>— Select —</option>${list}${!hasMatch?`<option value="${esc(sel)}" selected>${esc(sel)}</option>`:''}`;
+  };
   return `<section id="med-worksheet" class="ft25-panel">
-    <h4>Medical Expenses — Line 33200 (${draft.year})</h4>
-    <p><small>Enter eligible unreimbursed medical expenses paid in any 12-month period ending in ${draft.year} (CAD). Auto-pulls <strong>T4 Box 85</strong> (employee-paid private health-plan premiums) from included T4 slips. Applies the lesser of ${(x.rate*100).toFixed(1)}% of Line 23600 or the ${draft.year} federal cap ($${fmt(x.cap)}).</small></p>
-    <div class="t1-scroll"><table><thead><tr><th>Date (optional)</th><th>Description / provider / patient</th><th class="num">Amount (CAD)</th><th>Action</th></tr></thead><tbody>
-      <tr><td>—</td><td>T4 Box 85 — employee-paid health-plan premiums (auto-pulled)</td><td class="num">${fmt(x.t4Box85)}</td><td><small>From T4 slips</small></td></tr>
+    <h4>Shared Family Medical Expenses — Line 33200 (${draft.year})</h4>
+    <p><small>Shared across all family members for <strong>${draft.year}</strong>. Tag each receipt with the <strong>family member / patient</strong> it belongs to. Auto-pulls <strong>T4 Box 85</strong> from the active taxpayer's (${esc(draft.taxpayer.name)}) included T4 slips. <em>Reminder:</em> Line 33200 covers you, your spouse/partner, and minor children (under 18); adult dependants (18+) go on Line 33199 with a separate threshold.</small></p>
+    <div class="t1-scroll"><table><thead><tr><th>Include</th><th>Family member</th><th>Date (optional)</th><th>Description / provider</th><th class="num">Amount (CAD)</th><th>Action</th></tr></thead><tbody>
+      <tr><td>✓</td><td>${esc(draft.taxpayer.name)}</td><td>—</td><td>T4 Box 85 — employee-paid health-plan premiums (auto-pulled)</td><td class="num">${fmt(x.t4Box85)}</td><td><small>From T4 slips</small></td></tr>
       ${_medRows.map((r,i)=>`<tr>
+        <td><input type="checkbox" data-med-row="${i}" data-med-field="included" ${r.included!==false?'checked':''} aria-label="Include expense"></td>
+        <td><select data-med-row="${i}" data-med-field="patient" aria-label="Family member">${patientOpts(r.patient)}</select></td>
         <td><input type="date" data-med-row="${i}" data-med-field="date" value="${esc(r.date)}" aria-label="Expense date"></td>
         <td><input data-med-row="${i}" data-med-field="label" value="${esc(r.label)}" placeholder="e.g. Dental, prescription, optometry" aria-label="Medical expense description"></td>
         <td class="num"><input data-med-row="${i}" data-med-field="amount" inputmode="decimal" value="${esc(r.amount)}" placeholder="0.00" aria-label="Medical expense amount CAD"></td>
@@ -3442,18 +3514,19 @@ function medUI(){
     </tbody></table></div>
     <div class="t1-controls" style="margin:.5rem 0">
       <button type="button" data-action="med-add">+ Add medical expense</button>
-      <button type="button" data-action="med-apply">Apply $${fmt(x.allowable33200)} to Line 33200</button>
-      <button type="button" data-action="med-zero">Set Line 33200 to $0 (none)</button>
+      <button type="button" data-action="med-apply">Apply $${fmt(x.allowable33200)} to ${esc(draft.taxpayer.name)}'s Line 33200</button>
+      <button type="button" data-action="med-zero">Set ${esc(draft.taxpayer.name)}'s Line 33200 to $0 (keep shared list)</button>
     </div>
     <dl>
-      <dt>Total eligible medical expenses (Line 33099 — Box 85 + receipts)</dt><dd>CAD ${fmt(x.totalExpenses)}</dd>
+      <dt>Included receipts by family member</dt><dd>${memberEntries.length?memberEntries.map(([k,v])=>`${esc(k)}: CAD ${fmt(v)}`).join(' · '):'CAD 0.00'}</dd>
+      <dt>Total eligible medical expenses (Line 33099 — Box 85 + included receipts)</dt><dd>CAD ${fmt(x.totalExpenses)}</dd>
       <dt>${(x.rate*100).toFixed(1)}% of Line 23600${x.net23600>0?'':' (enter Line 23600 first to apply income threshold)'}</dt><dd>${x.net23600>0?'CAD '+fmt(x.pctThreshold):'Using cap until 23600 is entered'}</dd>
       <dt>${draft.year} federal medical expense cap (${esc(x.capSource)})</dt><dd>CAD ${fmt(x.cap)}</dd>
       <dt>Threshold deducted (lesser of ${(x.rate*100).toFixed(1)}% of 23600 or cap)</dt><dd>CAD ${fmt(x.threshold)}</dd>
       <dt>Allowable medical expenses (Line 33200)</dt><dd><strong>CAD ${fmt(x.allowable33200)}</strong></dd>
       <dt>Current draft Line 33200</dt><dd>${cur.amount===null?'Unanswered':'CAD '+fmt(cur.amount)} (${esc(cur.status)})</dd>
     </dl>
-    <p><small>Schema-safe: entries auto-save in this browser as you type, and clicking <strong>Apply</strong> stores the allowable amount in Line 33200 and the itemized summary in its note (persisted to Google Sheets when you click <strong>Save draft to Sheets</strong>). Step 5 (Line 35000) and AB428 (Line 58689) pick it up automatically — verify the provincial threshold separately if different from federal.</small></p>
+    <p><small>Schema-safe: shared family rows auto-save in this browser (<code>localStorage</code>) as you type. Clicking <strong>Apply</strong> stores the allowable amount in <strong>${esc(draft.taxpayer.name)}'s</strong> Line 33200 and tags each receipt with <code>[Member]</code> in its note (persisted to Google Sheets when you click <strong>Save draft to Sheets</strong>). Setting Line 33200 to $0 keeps the shared list intact so the other spouse can claim it.</small></p>
   </section>`;
 }
 
@@ -4902,7 +4975,7 @@ function init(){
   if(rememberToken)storeToken(token);
  }else if(e.target.dataset.medField!==undefined){
   const idx=Number(e.target.dataset.medRow);
-  if(_medRows[idx]){_medRows[idx][e.target.dataset.medField]=e.target.value;saveMedRows_(draft);}
+  if(_medRows[idx]){_medRows[idx][e.target.dataset.medField]=e.target.type==='checkbox'?e.target.checked:e.target.value;saveMedRows_(draft);}
  }
 };
  host.onchange = async e => {
@@ -4921,7 +4994,7 @@ function init(){
 
     if (t.dataset.medField !== undefined) {
       const idx = Number(t.dataset.medRow);
-      if (_medRows[idx]) { _medRows[idx][t.dataset.medField] = t.value; saveMedRows_(draft); }
+      if (_medRows[idx]) { _medRows[idx][t.dataset.medField] = t.type === 'checkbox' ? t.checked : t.value; saveMedRows_(draft); }
       render();
       return;
     }
@@ -5101,10 +5174,10 @@ function init(){
  if(a==='prefill-single'){const code=b.dataset.code;if(code==='48200'){const changed=apply48200Prefill(draft,true);if(changed){touch();message='Line 48200 set to calculated total credits ($'+fmt(draft.lines['48200'].amount)+', marked ENTERED).';}render();return;}if(['35000','42000','42800','43500'].includes(code)){const s5=computeStep5ForDraft_(draft);const val=s5?(code==='35000'?s5.calc35000:code==='42000'?s5.calc42000:code==='42800'?s5.calc42800:s5.calc43500):null;if(val===null||!Number.isFinite(val))throw Error('Load tax parameters first to calculate Line '+code+'.');draft.lines[code]={...emptyLine(),...(draft.lines[code]||{}),amount:val,status:'ENTERED',source:'Auto-calculated ('+code+')',basisHash:'',componentHash:''};touch();message='Line '+code+' set to calculated amount ($'+fmt(val)+', marked ENTERED).';render();return;}if(code==='31200'){const changed=apply31200Prefill(draft,true);if(changed){touch();message='Line 31200 set to T4 box 18 capped EI premiums ($'+fmt(draft.lines['31200'].amount)+', marked ENTERED).';}render();return;}if(code==='32400'){const changed=apply32400Prefill(draft,true);if(changed){touch();message='Line 32400 set to child T2202 transfer ($'+fmt(draft.lines['32400'].amount)+', marked ENTERED).';}render();return;}if(STEP4_ZERO_DEFAULTS[code]){const changed=applyStep4DefaultLine_(draft,code,true);if(changed){touch();message='Line '+code+' set to $0.00 (marked ENTERED — override if applicable).';}render();return;}if(code==='13010'){const changed=apply13010Prefill(draft,true);if(changed){touch();message='Line 13010 set to calculated taxable scholarships ($'+fmt(draft.lines['13010'].amount)+', marked ENTERED).';}render();return;}if(code==='24900'){const changed=apply24900Prefill(draft,true);if(changed){touch();message='Line 24900 set to T4 box 39 + box 41 ($'+fmt(draft.lines['24900'].amount)+', marked ENTERED).';}render();return;}if(code==='25000'){const changed=apply25000Prefill(draft,true);if(changed){touch();message='Line 25000 set to $0.00 (marked ENTERED — override if T5007 applies).';}render();return;}if(code==='26000'){const changed=apply26000Prefill(draft,true);if(changed){touch();message='Line 26000 set to calculated taxable income ($'+fmt(draft.lines['26000'].amount)+', marked ENTERED).';}render();return;}if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const changed=code==='30000'?apply30000Prefill(draft,true):code==='31260'?apply31260Prefill(draft,true):false;if(changed){touch();message='Line '+code+' set to '+draft.year+' CRA amount ($'+fmt(draft.lines[code].amount)+', marked ENTERED).';}render();return;}
  if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','t1436','med','sched9','foreign','ab428','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
  if(a==='open-med'){draft.step=2;step2CalcView='med';touch();render();host.querySelector('#med-worksheet')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
- if(a==='med-add'){_medRows.push({date:'',label:'',amount:''});saveMedRows_(draft);render();return;}
- if(a==='med-remove'){_medRows.splice(Number(b.dataset.index),1);if(!_medRows.length)_medRows.push({date:'',label:'',amount:''});saveMedRows_(draft);render();return;}
- if(a==='med-zero'){if(!confirm('Set Line 33200 (Medical expenses) to $0.00 / NOT APPLICABLE?'))return;_medRows=[{date:'',label:'',amount:''}];saveMedRows_(draft);draft.lines['33200']={...emptyLine(),...(draft.lines['33200']||{}),amount:0,status:'NA',source:'Medical expenses worksheet — none claimed',note:'Total eligible $0.00.',basisHash:'',componentHash:''};touch();message='Line 33200 set to $0.00 (ZERO / NOT APPLICABLE). Save draft to persist.';render();return;}
- if(a==='med-apply'){const x=medCompute_(draft);const items=_medRows.filter(r=>Number(String(r.amount||'').replace(/,/g,''))>0).map(r=>(r.date?r.date+' ':'')+(String(r.label||'Expense').replace(/[;|]/g,', ').trim())+': $'+fmt(Number(String(r.amount).replace(/,/g,''))));if(!confirm('REPLACE Line 33200 (Allowable medical expenses) with CAD '+fmt(x.allowable33200)+'?\n\nTotal eligible (Box 85 + receipts): CAD '+fmt(x.totalExpenses)+'\nThreshold deducted: CAD '+fmt(x.threshold)+' (lesser of '+(x.rate*100).toFixed(1)+'% of 23600 [$'+fmt(x.pctThreshold)+'] or cap [$'+fmt(x.cap)+'])\nAllowable claim (Line 33200): CAD '+fmt(x.allowable33200)+'\n\nStatus becomes ENTERED (not CONFIRMED). Save draft explicitly.'))return;const noteBase='Total $'+fmt(x.totalExpenses)+' (T4 b85 $'+fmt(x.t4Box85)+' + receipts $'+fmt(x.manualTotal)+') − threshold $'+fmt(x.threshold)+' = $'+fmt(x.allowable33200);const note=items.length?(noteBase+' | '+items.join('; ')).slice(0,5900):noteBase;draft.lines['33200']={...emptyLine(),...(draft.lines['33200']||{}),amount:x.allowable33200,status:'ENTERED',source:'Medical expenses worksheet ('+draft.year+')',note,basisHash:'',componentHash:''};saveMedRows_(draft);touch();message='Line 33200 set to CAD '+fmt(x.allowable33200)+' (ENTERED). Save draft explicitly.';render();return;}
+ if(a==='med-add'){_medRows.push({patient:draft.taxpayer.id,date:'',label:'',amount:'',included:true});saveMedRows_(draft);render();return;}
+ if(a==='med-remove'){_medRows.splice(Number(b.dataset.index),1);if(!_medRows.length)_medRows.push({patient:draft.taxpayer.id,date:'',label:'',amount:'',included:true});saveMedRows_(draft);render();return;}
+ if(a==='med-zero'){if(!confirm('Set '+draft.taxpayer.name+'\'s Line 33200 (Medical expenses) to $0.00 / NOT APPLICABLE?\n\nThe shared family medical list will be kept intact so the other spouse can claim it.'))return;draft.lines['33200']={...emptyLine(),...(draft.lines['33200']||{}),amount:0,status:'NA',source:'Medical expenses worksheet — none claimed on this return',note:'Total claimed on this return $0.00 (shared family receipts retained).',basisHash:'',componentHash:''};touch();message='Line 33200 set to $0.00 (ZERO / NOT APPLICABLE). Shared family list preserved.';render();return;}
+ if(a==='med-apply'){const x=medCompute_(draft);const items=_medRows.filter(r=>r.included!==false&&Number(String(r.amount||'').replace(/,/g,''))>0).map(r=>(r.date?r.date+' ':'')+(r.patient?'['+medPatientName_(r.patient).replace(/[\[\];|]/g,'')+'] ':'')+(String(r.label||'Expense').replace(/[;|]/g,', ').trim())+': $'+fmt(Number(String(r.amount).replace(/,/g,''))));if(!confirm('REPLACE '+draft.taxpayer.name+'\'s Line 33200 (Allowable medical expenses) with CAD '+fmt(x.allowable33200)+'?\n\nTotal eligible (Box 85 + included family receipts): CAD '+fmt(x.totalExpenses)+'\nThreshold deducted: CAD '+fmt(x.threshold)+' (lesser of '+(x.rate*100).toFixed(1)+'% of 23600 [$'+fmt(x.pctThreshold)+'] or cap [$'+fmt(x.cap)+'])\nAllowable claim (Line 33200): CAD '+fmt(x.allowable33200)+'\n\nStatus becomes ENTERED (not CONFIRMED). Save draft explicitly.'))return;const noteBase='Total $'+fmt(x.totalExpenses)+' (T4 b85 $'+fmt(x.t4Box85)+' + receipts $'+fmt(x.manualTotal)+') − threshold $'+fmt(x.threshold)+' = $'+fmt(x.allowable33200);const note=items.length?(noteBase+' | '+items.join('; ')).slice(0,5900):noteBase;draft.lines['33200']={...emptyLine(),...(draft.lines['33200']||{}),amount:x.allowable33200,status:'ENTERED',source:'Shared family medical worksheet ('+draft.year+')',note,basisHash:'',componentHash:''};saveMedRows_(draft);touch();message='Line 33200 set to CAD '+fmt(x.allowable33200)+' (ENTERED). Save draft explicitly.';render();return;}
  if(a==='open-sched9'){draft.step=2;step2CalcView='sched9';touch();render();host.querySelector('#sched9-worksheet')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
  if(a==='s9-add'){_sched9Rows.push({label:'',amount:''});render();return;}
  if(a==='s9-remove'){_sched9Rows.splice(Number(b.dataset.index),1);if(!_sched9Rows.length)_sched9Rows.push({label:'',amount:''});render();return;}
