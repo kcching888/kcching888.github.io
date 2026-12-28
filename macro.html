@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="version" content="1.7.0">
+  <meta name="version" content="1.8.0">
   <title>Economic &amp; Macro Dashboard</title>
   <style>
     :root {
@@ -860,6 +860,32 @@
           { label: 'SEC EDGAR', url: 'https://www.sec.gov/edgar/searchedgar/companysearch' }
         ]
       },
+      positioning: {
+        cat: 'Positioning',
+        title: 'Market Positioning & Breadth',
+        badge: 'Cautious / Neutral',
+        badgeType: 'amber',
+        zbtStatus: 'Not fired',
+        zbtUpDayPct: 66.0,
+        bofaCashPct: 3.5,
+        aaiiBullsPct: 39.2,
+        aaiiBearsPct: 40.2,
+        statusNote: 'Secondary contrarian/positioning layer: ZBT has not fired (66% up day is decent, not a thrust). BofA FMS cash at 3.5% triggers the ≤4.0% contrarian sell warning (positioning, not timing). AAII spread (~−1.0 pp) is neutral, nowhere near the <−10 pp contrarian bullish zone.',
+        impact: 'Equity risk/reward, dry powder & pullback odds',
+        asOf: 'Latest manual check (Dec 2026)',
+        fields: [
+          { key: 'zbtStatus', label: 'Zweig Breadth Thrust', type: 'select', options: ['Not fired', 'Fired'] },
+          { key: 'zbtUpDayPct', label: 'Recent NYSE up-day (%)', type: 'number', step: '0.1' },
+          { key: 'bofaCashPct', label: 'BofA FMS Cash level (%)', type: 'number', step: '0.1' },
+          { key: 'aaiiBullsPct', label: 'AAII Bulls (%)', type: 'number', step: '0.1' },
+          { key: 'aaiiBearsPct', label: 'AAII Bears (%)', type: 'number', step: '0.1' },
+          { key: 'asOf', label: 'As-of date / note', type: 'text' }
+        ],
+        links: [
+          { label: 'AAII Sentiment Survey', url: 'https://www.aaii.com/sentimentsurvey' },
+          { label: 'StockCharts Zweig ($NYMO)', url: 'https://stockcharts.com/school/doku.php?id=chart_school:technical_indicators:zweig_breadth_thrust' }
+        ]
+      },
       gold_cb: {
         cat: 'AI & Gold',
         title: 'Central Bank Gold Purchases',
@@ -886,8 +912,8 @@
     }
   };
 
-  var CATEGORIES = ['All', 'Inflation & Rates', 'Growth & Energy', 'Liquidity & Debt', 'Canada', 'China', 'AI & Gold'];
-  var CARD_ORDER = ['pce', 'fed', 'ust', 'credit_spread', 'gdp', 'ai_capex', 'debt', 'spread_useu', 'oil', 'ca_rates', 'ca_cpi', 'ca_yield', 'ca_unemp', 'china_m', 'china_demand', 'gold_cb'];
+  var CATEGORIES = ['All', 'Inflation & Rates', 'Growth & Energy', 'Liquidity & Debt', 'Canada', 'China', 'Positioning', 'AI & Gold'];
+  var CARD_ORDER = ['pce', 'fed', 'ust', 'credit_spread', 'gdp', 'ai_capex', 'debt', 'spread_useu', 'oil', 'ca_rates', 'ca_cpi', 'ca_yield', 'ca_unemp', 'china_m', 'china_demand', 'positioning', 'gold_cb'];
   var activeCategory = 'All';
   var editingKey = null;
   var state = loadState();
@@ -1448,6 +1474,59 @@
       '</div>';
     }
 
+    if (key === 'positioning') {
+      var bofa = isSet(item.bofaCashPct) ? Number(item.bofaCashPct) : null;
+      var bulls = isSet(item.aaiiBullsPct) ? Number(item.aaiiBullsPct) : null;
+      var bears = isSet(item.aaiiBearsPct) ? Number(item.aaiiBearsPct) : null;
+      var spread = (bulls !== null && bears !== null) ? (bulls - bears) : null;
+      var zbtFired = String(item.zbtStatus || '') === 'Fired';
+
+      var bofaCls = bofa === null ? '' : bofa <= 4 ? 'c-red' : bofa >= 5 ? 'c-green' : 'c-amber';
+      var bofaTag = bofa === null ? '—' : bofa <= 4 ? 'SELL (≤4%)' : bofa >= 5 ? 'BUY (≥5%)' : 'Neutral';
+
+      var aaiiCls = spread === null ? '' : spread <= -10 ? 'c-green' : spread >= 20 ? 'c-red' : 'c-amber';
+      var aaiiTag = spread === null ? '—' : spread <= -10 ? 'Extreme Bear (Bullish)' : spread >= 20 ? 'Extreme Bull (Caution)' : 'Neutral';
+
+      var zbtCls = zbtFired ? 'c-green' : 'c-amber';
+      var zbtTag = zbtFired ? 'FIRED (Bullish)' : 'Not fired';
+
+      var spreadPctPos = spread === null ? 50 : Math.max(4, Math.min(96, ((spread + 30) / 60) * 100));
+      var bofaPctPos = bofa === null ? 50 : Math.max(4, Math.min(96, ((bofa - 2.5) / 4.0) * 100));
+
+      return '<div class="viz-box">' +
+        '<div class="viz-caption"><span>Positioning, Sentiment &amp; Breadth</span><span>Click <b>Edit</b> to update</span></div>' +
+        '<div style="display:grid;gap:8px;font-size:0.8em;">' +
+          '<div style="background:#0c1933;border:1px solid #1e4278;border-radius:6px;padding:7px 9px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+              '<span><strong>Zweig Breadth Thrust</strong>' + (isSet(item.zbtUpDayPct) ? ' <span style="color:#9eb0c8;">(Up day: ' + num(item.zbtUpDayPct, 1) + '%)</span>' : '') + '</span>' +
+              '<strong class="' + zbtCls + '">' + esc(zbtTag) + '</strong>' +
+            '</div>' +
+            '<div style="color:#9eb0c8;font-size:0.9em;margin-top:2px;">16 thrusts since 2010: SPY higher 81.2% at 1M (+2.4%) &amp; 3M (+6.6%)</div>' +
+          '</div>' +
+          '<div style="background:#0c1933;border:1px solid #1e4278;border-radius:6px;padding:7px 9px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+              '<span><strong>BofA FMS Cash Rule</strong> ' + (bofa !== null ? '(' + num(bofa, 1) + '%)' : '') + '</span>' +
+              '<strong class="' + bofaCls + '">' + bofaTag + '</strong>' +
+            '</div>' +
+            '<div style="position:relative;height:6px;background:linear-gradient(90deg,#ef5350 0%,#ef5350 37.5%,#ffca28 37.5%,#ffca28 62.5%,#4caf50 62.5%,#4caf50 100%);border-radius:4px;margin:6px 0 3px;">' +
+              '<div style="position:absolute;top:-3px;left:' + bofaPctPos.toFixed(1) + '%;transform:translateX(-50%);width:4px;height:12px;background:#fff;border-radius:2px;"></div>' +
+            '</div>' +
+            '<div style="display:flex;justify-content:space-between;color:#9eb0c8;font-size:0.85em;"><span>2.5%</span><span>Sell ≤4%</span><span>Buy ≥5%</span><span>6.5%</span></div>' +
+          '</div>' +
+          '<div style="background:#0c1933;border:1px solid #1e4278;border-radius:6px;padding:7px 9px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+              '<span><strong>AAII Bull–Bear Spread</strong> ' + (spread !== null ? '(' + (spread > 0 ? '+' : '') + num(spread, 1) + ' pp · ' + num(bulls, 1) + '% B / ' + num(bears, 1) + '% Br)' : '') + '</span>' +
+              '<strong class="' + aaiiCls + '">' + aaiiTag + '</strong>' +
+            '</div>' +
+            '<div style="position:relative;height:6px;background:linear-gradient(90deg,#4caf50 0%,#4caf50 33.3%,#ffca28 33.3%,#ffca28 83.3%,#ef5350 83.3%,#ef5350 100%);border-radius:4px;margin:6px 0 3px;">' +
+              '<div style="position:absolute;top:-3px;left:' + spreadPctPos.toFixed(1) + '%;transform:translateX(-50%);width:4px;height:12px;background:#fff;border-radius:2px;"></div>' +
+            '</div>' +
+            '<div style="display:flex;justify-content:space-between;color:#9eb0c8;font-size:0.85em;"><span>−30</span><span>&lt;−10 Bearish (6M +9%)</span><span>0</span><span>+20+</span><span>+30</span></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+
     if (key === 'gold_cb') {
       var quarters = [
         { lbl: 'Q1', val: item.q1_2026 },
@@ -1491,6 +1570,13 @@
     if (key === 'china_m') return (isSet(item.m1) ? 'M1 ' + num(item.m1, 1) + '%' : 'M1 —') + ' / ' + (isSet(item.m2) ? 'M2 ' + num(item.m2, 1) + '%' : 'M2 —');
     if (key === 'china_demand') return isSet(item.cpi) ? 'CPI ' + num(item.cpi, 1) + '%' : '—';
     if (key === 'ai_capex') return isSet(item.fcfB) ? 'FCF $' + num(item.fcfB, 0) + 'B' : esc(item.trend || '—');
+    if (key === 'positioning') {
+      var pb = isSet(item.bofaCashPct) ? num(item.bofaCashPct, 1) + '%' : '—';
+      var ps = (isSet(item.aaiiBullsPct) && isSet(item.aaiiBearsPct))
+        ? ((item.aaiiBullsPct - item.aaiiBearsPct > 0 ? '+' : '') + num(item.aaiiBullsPct - item.aaiiBearsPct, 1))
+        : '—';
+      return 'Cash ' + pb + ' · AAII ' + ps;
+    }
     if (key === 'gold_cb') return num(item.q3_2026, 0) + ' t';
     return '—';
   }
