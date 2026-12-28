@@ -1474,6 +1474,7 @@ function ensureCurrentMemberInList(){
 function resetHelperRowsForYear(year){
   _t1436Rows=[{period:String(Math.max(2021,Number(year||draft.year)-1)),amount:''}];
   _sched9Rows=[{label:'',amount:''}];
+  _medRows=[{date:'',label:'',amount:''}];
 }
 async function switchTaxpayerProfile(id,name,year=draft.year){
   const cleanId=String(id||'').trim().toLowerCase();
@@ -1810,7 +1811,7 @@ function rowPrefillBtnHtml_(c,l){
  }
  return '';
 }
-function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${c==='25300'?'<button type="button" data-action="open-t1436">Open T1436 / 25300 calculator</button>':''}${c==='34900'?'<button type="button" data-action="open-sched9">Open Schedule 9 calculator</button>':''}${c==='42800'?'<button type="button" data-action="open-ab428">Open AB428 calculator</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():c==='26000'?line26000Details_():c==='48200'?line48200Details_():['35000','42000','42800','43500'].includes(c)?step5LineDetails_(c):''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
+function row([c,label]){const l=draft.lines[c]||emptyLine(),s=statusOf(draft,c,candidates,!!snapshot,snapshot);return `<tr><td>${c}</td><td>${esc(label)}<small>${esc(helper(c))}</small>${rowPrefillBtnHtml_(c,l)}${c==='12700'?'<button type="button" data-action="open-schedule">Open Schedule 3</button>':''}${c==='25300'?'<button type="button" data-action="open-t1436">Open T1436 / 25300 calculator</button>':''}${c==='34900'?'<button type="button" data-action="open-sched9">Open Schedule 9 calculator</button>':''}${c==='33200'?'<button type="button" data-action="open-med">Open medical expenses calculator</button>':''}${c==='42800'?'<button type="button" data-action="open-ab428">Open AB428 calculator</button>':''}${['22215','30800','44800','12600','12599','22900'].includes(c)?`<button type="button" data-f5-action="open" data-name="${['22215','30800','44800'].includes(c)?'cpp':['12600','12599'].includes(c)?'rental':'employment'}">Open supporting form</button>`:''}${['23200','23600','40500'].includes(c)?'<button type="button" data-action="open-foreign">Open T2209 / T2036</button>':''}</td><td><input aria-label="Line ${c} CAD" inputmode="decimal" data-line="${c}" data-field="amount" value="${l.amount===null?'':l.amount}" placeholder="Unanswered">${c==='15000'?income15000Details():c==='26000'?line26000Details_():c==='48200'?line48200Details_():['35000','42000','42800','43500'].includes(c)?step5LineDetails_(c):''}</td><td><select data-line="${c}" data-field="status" aria-label="Line ${c} status">${['UNANSWERED','ENTERED','CONFIRMED','NA'].map(v=>`<option value="${v}" ${l.status===v?'selected':''}>${v==='NA'?'ZERO / NOT APPLICABLE':v}</option>`).join('')}</select><div>${statusBadge(s)}</div><small>${s==='NEEDS_REVIEW'?'Source/dependencies changed — needs review':''}</small></td><td><input data-line="${c}" data-field="source" aria-label="Line ${c} source" value="${esc(l.source)}" placeholder="Slip / schedule / source"><input data-line="${c}" data-field="note" aria-label="Line ${c} note" value="${esc(l.note)}" placeholder="Optional note"></td></tr>`;}
 
 let slipEditor=null,slipEditorDirty=false;
 function freshSlip(type){return {id:'slip:'+Date.now()+':'+Math.random().toString(36).slice(2,9),type,issuer:'',account:'',reference:'',state:'ORIGINAL',replaces:'',included:true,confirmed:false,cadConfirmed:false,ownershipConfirmed:false,otherBoxesReviewed:false,boxes:Object.fromEntries(Object.keys(SLIP_BOXES[type]).map(k=>[k,null])),note:''};}
@@ -2615,6 +2616,79 @@ function t1436UI(){
  </section>`;
 }
 
+let _medRows=[{date:'',label:'',amount:''}];
+const _MED_CAP_FALLBACK={2021:2421,2022:2479,2023:2635,2024:2759,2025:2834,2026:2905};
+
+function medCompute_(d){
+  const round2=v=>Math.round((Number(v)||0)*100)/100;
+  const parseAmt=raw=>{
+    const s=String(raw??'').trim().replace(/,/g,'');
+    if(!s)return 0;
+    const n=Number(s);
+    return Number.isFinite(n)&&n>0 ? n : 0;
+  };
+  let t4Box85=0;
+  for(const s of activeSlips(d).filter(s=>s.type==='T4')){
+    t4Box85+=Number(s.boxes['85'])||0;
+  }
+  t4Box85=round2(t4Box85);
+  const manualTotal=round2(_medRows.reduce((sum,r)=>sum+parseAmt(r.amount),0));
+  const totalExpenses=round2(t4Box85+manualTotal);
+
+  const net23600=Math.max(0,Number(d.lines?.['23600']?.amount)||0);
+  const fed=taxParams&&Number(taxParams.year)===Number(d.year)&&taxParams.federal ? taxParams.federal : null;
+  const rate=fed&&Number(fed.medicalRate)>0 ? Number(fed.medicalRate) : 0.03;
+  const capFromParams=fed&&Number(fed.medicalCap)>0 ? Number(fed.medicalCap) : null;
+  const cap=capFromParams!==null ? capFromParams : (_MED_CAP_FALLBACK[Number(d.year)]||2834);
+  const pctThreshold=round2(net23600*rate);
+  const threshold=net23600>0 ? round2(Math.min(pctThreshold,cap)) : cap;
+  const allowable33200=round2(Math.max(0,totalExpenses-threshold));
+  return {
+    t4Box85,
+    manualTotal,
+    totalExpenses,
+    net23600,
+    rate,
+    cap,
+    capSource:capFromParams!==null?'Tax Parameters':'fallback estimate',
+    pctThreshold,
+    threshold,
+    allowable33200
+  };
+}
+
+function medUI(){
+  const x=medCompute_(draft);
+  const cur=draft.lines?.['33200']||emptyLine();
+  return `<section id="med-worksheet" class="ft25-panel">
+    <h4>Medical Expenses — Line 33200 (${draft.year})</h4>
+    <p><small>Enter eligible unreimbursed medical expenses paid in any 12-month period ending in ${draft.year} (CAD). Auto-pulls <strong>T4 Box 85</strong> (employee-paid private health-plan premiums) from included T4 slips. Applies the lesser of ${(x.rate*100).toFixed(1)}% of Line 23600 or the ${draft.year} federal cap ($${fmt(x.cap)}).</small></p>
+    <div class="t1-scroll"><table><thead><tr><th>Date (optional)</th><th>Description / provider / patient</th><th class="num">Amount (CAD)</th><th>Action</th></tr></thead><tbody>
+      <tr><td>—</td><td>T4 Box 85 — employee-paid health-plan premiums (auto-pulled)</td><td class="num">${fmt(x.t4Box85)}</td><td><small>From T4 slips</small></td></tr>
+      ${_medRows.map((r,i)=>`<tr>
+        <td><input type="date" data-med-row="${i}" data-med-field="date" value="${esc(r.date)}" aria-label="Expense date"></td>
+        <td><input data-med-row="${i}" data-med-field="label" value="${esc(r.label)}" placeholder="e.g. Dental, prescription, optometry" aria-label="Medical expense description"></td>
+        <td class="num"><input data-med-row="${i}" data-med-field="amount" inputmode="decimal" value="${esc(r.amount)}" placeholder="0.00" aria-label="Medical expense amount CAD"></td>
+        <td><button type="button" data-action="med-remove" data-index="${i}">Remove</button></td>
+      </tr>`).join('')}
+    </tbody></table></div>
+    <div class="t1-controls" style="margin:.5rem 0">
+      <button type="button" data-action="med-add">+ Add medical expense</button>
+      <button type="button" data-action="med-apply">Apply $${fmt(x.allowable33200)} to Line 33200</button>
+      <button type="button" data-action="med-zero">Set Line 33200 to $0 (none)</button>
+    </div>
+    <dl>
+      <dt>Total eligible medical expenses (Line 33099 — Box 85 + receipts)</dt><dd>CAD ${fmt(x.totalExpenses)}</dd>
+      <dt>${(x.rate*100).toFixed(1)}% of Line 23600${x.net23600>0?'':' (enter Line 23600 first to apply income threshold)'}</dt><dd>${x.net23600>0?'CAD '+fmt(x.pctThreshold):'Using cap until 23600 is entered'}</dd>
+      <dt>${draft.year} federal medical expense cap (${esc(x.capSource)})</dt><dd>CAD ${fmt(x.cap)}</dd>
+      <dt>Threshold deducted (lesser of ${(x.rate*100).toFixed(1)}% of 23600 or cap)</dt><dd>CAD ${fmt(x.threshold)}</dd>
+      <dt>Allowable medical expenses (Line 33200)</dt><dd><strong>CAD ${fmt(x.allowable33200)}</strong></dd>
+      <dt>Current draft Line 33200</dt><dd>${cur.amount===null?'Unanswered':'CAD '+fmt(cur.amount)} (${esc(cur.status)})</dd>
+    </dl>
+    <p><small>Schema-safe: stores the allowable amount in Line 33200 and records the itemized summary in its note. Step 5 (Line 35000) and AB428 (Line 58689) pick it up automatically — verify the provincial threshold separately if different from federal.</small></p>
+  </section>`;
+}
+
 let _sched9Rows=[{label:'',amount:''}];
 let _sched9Carryforward='';
 
@@ -2906,10 +2980,11 @@ function ab428UI(){
 }
 
 function step2CalculatorsUI(){
- const items=[['none','Hide calculators'],['income','Line 15000 (Total Income)'],['cpp','Schedule 8 (CPP)'],['rental','T776 (Rental)'],['employment','T777 (Employment Exp.)'],['t1436','T1436 (Line 25300 Losses)'],['sched9','Schedule 9 (Donations)'],['foreign','T2209 / T2036 (Foreign Tax)'],['ab428','AB428 (Alberta Tax)'],['all','Show all']];
+ const items=[['none','Hide calculators'],['income','Line 15000 (Total Income)'],['cpp','Schedule 8 (CPP)'],['rental','T776 (Rental)'],['employment','T777 (Employment Exp.)'],['t1436','T1436 (Line 25300 Losses)'],['med','Medical Expenses (33200)'],['sched9','Schedule 9 (Donations)'],['foreign','T2209 / T2036 (Foreign Tax)'],['ab428','AB428 (Alberta Tax)'],['all','Show all']];
  const badge=k=>{
   if(k==='none'||k==='all')return '';
   if(k==='t1436'){const st=draft.lines?.['25300']?.status;return st==='CONFIRMED'||st==='NA'?' ✓':st==='ENTERED'?' •':'';}
+  if(k==='med'){const st=draft.lines?.['33200']?.status;return st==='CONFIRMED'||st==='NA'?' ✓':st==='ENTERED'?' •':'';}
   if(k==='sched9'){const st=draft.lines?.['34900']?.status;return st==='CONFIRMED'||st==='NA'?' ✓':st==='ENTERED'?' •':'';}
   if(k==='ab428'){const st=draft.lines?.['42800']?.status;return st==='CONFIRMED'||st==='NA'?' ✓':st==='ENTERED'?' •':'';}
   if(k==='foreign'){const b=foreign25Summary(draft).blockers.length;return b?' ('+b+')':' ✓';}
@@ -2918,12 +2993,13 @@ function step2CalculatorsUI(){
  let panel='';
  if(['income','cpp','rental','employment'].includes(step2CalcView)){forms5Tab=step2CalcView;panel=forms5UI();}
  else if(step2CalcView==='t1436'){panel=t1436UI();}
+ else if(step2CalcView==='med'){panel=medUI();}
  else if(step2CalcView==='sched9'){panel=sched9UI();}
  else if(step2CalcView==='foreign'){panel=foreign25UI();}
  else if(step2CalcView==='ab428'){panel=ab428UI();}
  else if(step2CalcView==='all'){
   const saved=forms5Tab;
-  panel=['income','cpp','rental','employment'].map(k=>{forms5Tab=k;return forms5UI();}).join('')+t1436UI()+sched9UI()+foreign25UI()+ab428UI();
+  panel=['income','cpp','rental','employment'].map(k=>{forms5Tab=k;return forms5UI();}).join('')+t1436UI()+medUI()+sched9UI()+foreign25UI()+ab428UI();
   forms5Tab=saved;
  }
  return `<section class="t1-calc-switcher"><h3>Step 2 Supporting Calculators</h3><nav class="t1-controls" aria-label="Step 2 supporting calculators">${items.map(([k,t])=>`<button type="button" data-action="step2-calc" data-calc="${k}" aria-pressed="${step2CalcView===k}">${esc(t+badge(k))}</button>`).join('')}</nav>${panel}</section>`;
@@ -3994,6 +4070,13 @@ function init(){
  host.onchange = async e => {
   const t = e.target;
   try {
+    if (t.dataset.medField !== undefined) {
+      const idx = Number(t.dataset.medRow);
+      if (_medRows[idx]) _medRows[idx][t.dataset.medField] = t.value;
+      render();
+      return;
+    }
+
     if (t.dataset.s9Carryforward !== undefined) {
       _sched9Carryforward = t.value;
       render();
@@ -4167,7 +4250,12 @@ function init(){
  if(a==='prefill-30000-31260-step4'){if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const c1=apply30000Prefill(draft,true);const c2=apply31260Prefill(draft,true);if(c1||c2){touch();message='Applied '+draft.year+' CRA prefill: 30000 = $'+fmt(draft.lines['30000'].amount)+', 31260 = $'+fmt(draft.lines['31260'].amount)+' (marked ENTERED).';}else{message='No CRA parameter changes needed for 30000 / 31260.';}render();return;}
  if(a==='step5-apply-all'){const changed=applyStep5Prefill(draft,true);if(changed){touch();message='Applied calculated Step 5 values (35000, 42000, 42800, 43500) as ENTERED. Review and save draft explicitly.';}else{message='Step 5 values already match the calculated amounts.';}render();return;}
  if(a==='prefill-single'){const code=b.dataset.code;if(code==='48200'){const changed=apply48200Prefill(draft,true);if(changed){touch();message='Line 48200 set to calculated total credits ($'+fmt(draft.lines['48200'].amount)+', marked ENTERED).';}render();return;}if(['35000','42000','42800','43500'].includes(code)){const s5=computeStep5ForDraft_(draft);const val=s5?(code==='35000'?s5.calc35000:code==='42000'?s5.calc42000:code==='42800'?s5.calc42800:s5.calc43500):null;if(val===null||!Number.isFinite(val))throw Error('Load tax parameters first to calculate Line '+code+'.');draft.lines[code]={...emptyLine(),...(draft.lines[code]||{}),amount:val,status:'ENTERED',source:'Auto-calculated ('+code+')',basisHash:'',componentHash:''};touch();message='Line '+code+' set to calculated amount ($'+fmt(val)+', marked ENTERED).';render();return;}if(code==='26000'){const changed=apply26000Prefill(draft,true);if(changed){touch();message='Line 26000 set to calculated taxable income ($'+fmt(draft.lines['26000'].amount)+', marked ENTERED).';}render();return;}if(!get31260MaxForYear(draft.year)||!get30000BpaForYear(draft.year,0)){await ensureFederalPrefillForYear(draft.year,false);}const changed=code==='30000'?apply30000Prefill(draft,true):code==='31260'?apply31260Prefill(draft,true):false;if(changed){touch();message='Line '+code+' set to '+draft.year+' CRA amount ($'+fmt(draft.lines[code].amount)+', marked ENTERED).';}render();return;}
- if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','t1436','sched9','foreign','ab428','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
+ if(a==='step2-calc'){const v=b.dataset.calc;if(!['none','income','cpp','rental','employment','t1436','med','sched9','foreign','ab428','all'].includes(v))throw Error('Invalid calculator.');step2CalcView=v;if(['income','cpp','rental','employment'].includes(v))forms5Tab=v;render();return;}
+ if(a==='open-med'){draft.step=2;step2CalcView='med';touch();render();host.querySelector('#med-worksheet')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
+ if(a==='med-add'){_medRows.push({date:'',label:'',amount:''});render();return;}
+ if(a==='med-remove'){_medRows.splice(Number(b.dataset.index),1);if(!_medRows.length)_medRows.push({date:'',label:'',amount:''});render();return;}
+ if(a==='med-zero'){if(!confirm('Set Line 33200 (Medical expenses) to $0.00 / NOT APPLICABLE?'))return;draft.lines['33200']={...emptyLine(),...(draft.lines['33200']||{}),amount:0,status:'NA',source:'Medical expenses worksheet — none claimed',note:'Total eligible $0.00.',basisHash:'',componentHash:''};touch();message='Line 33200 set to $0.00 (ZERO / NOT APPLICABLE). Save draft to persist.';render();return;}
+ if(a==='med-apply'){const x=medCompute_(draft);const items=_medRows.filter(r=>Number(String(r.amount||'').replace(/,/g,''))>0).map(r=>(r.date?r.date+' ':'')+(r.label||'Expense')+': $'+fmt(Number(String(r.amount).replace(/,/g,''))));if(!confirm('REPLACE Line 33200 (Allowable medical expenses) with CAD '+fmt(x.allowable33200)+'?\n\nTotal eligible (Box 85 + receipts): CAD '+fmt(x.totalExpenses)+'\nThreshold deducted: CAD '+fmt(x.threshold)+' (lesser of '+(x.rate*100).toFixed(1)+'% of 23600 [$'+fmt(x.pctThreshold)+'] or cap [$'+fmt(x.cap)+'])\nAllowable claim (Line 33200): CAD '+fmt(x.allowable33200)+'\n\nStatus becomes ENTERED (not CONFIRMED). Save draft explicitly.'))return;draft.lines['33200']={...emptyLine(),...(draft.lines['33200']||{}),amount:x.allowable33200,status:'ENTERED',source:'Medical expenses worksheet ('+draft.year+')',note:'Total $'+fmt(x.totalExpenses)+' (T4 b85 $'+fmt(x.t4Box85)+' + receipts $'+fmt(x.manualTotal)+') − threshold $'+fmt(x.threshold)+' = $'+fmt(x.allowable33200)+(items.length?' | '+items.join('; '):''),basisHash:'',componentHash:''};touch();message='Line 33200 set to CAD '+fmt(x.allowable33200)+' (ENTERED). Save draft explicitly.';render();return;}
  if(a==='open-sched9'){draft.step=2;step2CalcView='sched9';touch();render();host.querySelector('#sched9-worksheet')?.scrollIntoView?.({block:'start',behavior:'smooth'});return;}
  if(a==='s9-add'){_sched9Rows.push({label:'',amount:''});render();return;}
  if(a==='s9-remove'){_sched9Rows.splice(Number(b.dataset.index),1);if(!_sched9Rows.length)_sched9Rows.push({label:'',amount:''});render();return;}
