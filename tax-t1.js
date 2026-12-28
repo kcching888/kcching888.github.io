@@ -3286,7 +3286,7 @@ function ab428Compute_(d){
   const calcAb58400=cgDepIncome!==null?round2(Math.min(cgParams.max,Math.max(0,cgParams.base-cgDepIncome))):0;
   const ab58400=round2(parseOpt(_ab428Overrides.caregiver58400,calcAb58400));
   const ab58560=parseOpt(_ab428Overrides.tuitionCarryforward,0);
-  const ab58600=lineAmt('32400');
+  const ab58600=0; // Alberta eliminated new tuition credits (including child transfers) starting in 2020
   const ab58640=lineAmt('32600');
   const ab58689=lineAmt('33200');
   const creditBase=round2(abBpa+ab58120+ab58240+ab58300+ab58400+ab58560+ab58600+ab58640+ab58689);
@@ -3379,7 +3379,7 @@ function ab428UI(){
       <tr><td>58300</td><td>EI premiums (from 31200)</td><td class="num">${fmt(x.ab58300)}</td></tr>
       <tr><td>58400</td><td>Caregiver amount (optional — verify eligibility)<br><small>Dependant net income (Line 23600): <input data-ab428-field="caregiverDepIncome" inputmode="decimal" value="${esc(_ab428Overrides.caregiverDepIncome)}" placeholder="e.g. 25000" style="width:7rem" aria-label="Dependant net income for AB428 line 58400"> → min($${fmt(x.cgParams.max)}, max(0, $${fmt(x.cgParams.base)} − net income)) = $${fmt(x.calcAb58400)}</small></td><td class="num"><input data-ab428-field="caregiver58400" inputmode="decimal" value="${esc(_ab428Overrides.caregiver58400)}" placeholder="${x.calcAb58400.toFixed(2)}" aria-label="AB428 line 58400 caregiver amount"></td></tr>
       <tr><td>58560</td><td>Unused AB tuition carryforward (optional)</td><td class="num"><input data-ab428-field="tuitionCarryforward" inputmode="decimal" value="${esc(_ab428Overrides.tuitionCarryforward)}" aria-label="AB tuition carryforward"></td></tr>
-      <tr><td>58600</td><td>Tuition transferred from child (from 32400)</td><td class="num">${fmt(x.ab58600)}</td></tr>
+      <tr><td>58600</td><td>Tuition transferred from child (eliminated in AB since 2020; federal Line 32400 only)</td><td class="num">${fmt(x.ab58600)}</td></tr>
       <tr><td>58640</td><td>Amounts transferred from spouse (from 32600)</td><td class="num">${fmt(x.ab58640)}</td></tr>
       <tr><td>58689</td><td>Medical expenses (from 33200 — verify AB threshold)</td><td class="num">${fmt(x.ab58689)}</td></tr>
       <tr><td colspan="2">Subtotal × <strong>${(x.creditRate*100).toFixed(2)}%</strong> = ${fmt(x.creditBase)} × ${(x.creditRate*100).toFixed(2)}%</td><td class="num"><strong>${fmt(x.baseCredits)}</strong></td></tr>
