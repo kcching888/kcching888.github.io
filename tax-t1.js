@@ -932,7 +932,7 @@ function compute31260TargetForDraft_(d) {
   const emp10100 = Number(d.lines['10100']?.amount) || 0;
   const emp10400 = Number(d.lines['10400']?.amount) || 0;
   const empIncome = emp10100 + emp10400;
-  const amount = Math.round((empIncome > 0 ? Math.min(maxAmt, empIncome) : maxAmt) * 100) / 100;
+  const amount = Math.round(Math.min(maxAmt, Math.max(0, empIncome)) * 100) / 100;
   return { amount, maxAmt, empIncome };
 }
 
