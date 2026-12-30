@@ -157,7 +157,7 @@
   }
 
   function hasConfirmedZeroCollectionFee(row) {
-    if (sourceOf(row) === 'IBKR') {
+    if (sourceOf(row) === 'IBKR' || sourceOf(row) === 'WEALTHSIMPLE') {
       return true;
     }
 
@@ -451,8 +451,8 @@
             withholdingCad -
             fees.cad;
         }
-      } else if (source === 'HSBC') {
-        // HSBC amount is the net cash credited.
+      } else if (source === 'HSBC' || source === 'WEALTHSIMPLE') {
+        // HSBC and Wealthsimple amounts are the net cash credited.
         net = amount;
         netCad = amountCad;
 
@@ -567,7 +567,7 @@
         description: text(dividend.description),
         classification: classification(dividend),
         gross,
-        withholding,
+        withholding: source === 'WEALTHSIMPLE' && matched.length === 0 ? 0 : withholding,
         fee: fees.native,
         feeAmount:
           number(dividend.fees) === null
@@ -589,7 +589,7 @@
         ).toUpperCase(),
         fx: number(dividend.exchRate),
         grossCad,
-        withholdingCad,
+        withholdingCad: source === 'WEALTHSIMPLE' && matched.length === 0 ? 0 : withholdingCad,
         netCad,
         matchingStatus,
         reference:
@@ -1014,7 +1014,7 @@
     row.feeCad = annualValue(base.feeAmount,feeCurrency,year);
     row.netCad = annualValue(base.net,currency,year);
     if (base.classification !== 'Unmatched withholding') {
-      if (base.source === 'HSBC') {
+      if (base.source === 'HSBC' || base.source === 'WEALTHSIMPLE') {
         const tax = Number.isFinite(row.withholdingCad) ? row.withholdingCad :
           base.pairedTaxCount === 0 && base.withholdingReview !== 'Expected withholding missing' ? 0 : null;
         row.grossCad = [row.netCad,tax,row.feeCad].every(Number.isFinite) ? row.netCad + tax + row.feeCad : null;
